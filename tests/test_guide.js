@@ -49,7 +49,9 @@ console.log('\n=== the guide states the real tuning ===');
         && t.includes(`Lv.${cfg.EVOLUTION_LEVELS.stage2ToStage3}`));
     check('level ceiling matches config', t.includes(`Lv.${cfg.MAX_LEVEL}`));
     check('shiny rate matches config',
-        t.includes(`1 in ${Math.round(1 / cfg.SHINY_CHANCE)}`), oneInText());
+        t.includes(`1 in ${Math.round(1 / cfg.SHINY_CHANCE).toLocaleString()}`)
+        && t.includes(`one every ${cfg.SHINY_HOURS} hours`), oneInText());
+    check('legendary rate matches config', t.includes(`one every ${cfg.LEGENDARY_HOURS} hours`));
     check('escape rate matches config',
         t.includes(`${Math.round(cfg.ESCAPE_EXP_MULTIPLIER * 100)}% EXP`));
     check('every PVP format is listed',
