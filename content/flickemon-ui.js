@@ -402,7 +402,7 @@ class FlickemonUI {
                             ${boltSvg}<span class="mode-seg-label">EXP</span>
                         </button>
                     </div>
-                    <button class="pvp-header-btn" title="Battle another trainer">${swordsSvg}<span class="pvp-header-label">PVP</span></button>
+                    <button class="pvp-header-btn" title="Battle the CPU or another trainer">${swordsSvg}<span class="pvp-header-label">Battle</span></button>
                     <button class="trade-header-btn" title="Trade with another trainer">${tradeSvg}<span class="pvp-header-label">Trade</span></button>
                     <button class="friends-header-btn" title="Friends — see who is studying today">${friendsSvg}<span class="pvp-header-label">Friends</span></button>
                     <button class="board-header-btn" title="Leaderboard — today's top students by EXP">${trophySvg}<span class="pvp-header-label">Leaderboard</span></button>

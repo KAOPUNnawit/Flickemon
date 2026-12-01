@@ -31,8 +31,6 @@ const previously = {
     '.pokedex-unknown':                        48,
     '.partner-big-sprite':                    128,
     '.party-row-sprite':                       44,
-    '.pvp-sprite.foe-sprite':                  76,
-    '.pvp-sprite.my-sprite':                   88,
     '.pvp-team-chip img':                      34,
 };
 for (const [sel, was] of Object.entries(previously)) {
@@ -41,6 +39,16 @@ for (const [sel, was] of Object.entries(previously)) {
     if (!s) continue;
     check(`${sel} ${was} -> ${s.w}`, s.w > was, `still ${s.w}px`);
     check(`${sel} square`, s.w === s.h, `${s.w}x${s.h}`);
+}
+
+// The battle sprites are sized by the field now, in percentages of its height,
+// so they are checked at the field's smallest height: still bigger than the
+// fixed 76px and 88px they used to be.
+{
+    const fieldMin = +/height:\s*clamp\((\d+)px/.exec(block('.bs-stage'))[1];
+    const h = (sel) => +/height:\s*(\d+)%/.exec(block(sel))[1] / 100 * fieldMin;
+    check(`the foe's sprite, at its smallest, is bigger than 76px`, h('.bs-mon.foe') > 76, `${h('.bs-mon.foe')}px`);
+    check(`yours, at its smallest, is bigger than 88px`, h('.bs-mon.me') > 88, `${h('.bs-mon.me')}px`);
 }
 
 console.log('\n=== removed rules stayed removed ===');
@@ -80,7 +88,7 @@ check('starter sprite fits the narrowest card',
 // The cap moved from max-width to an explicit width when the plate was
 // compacted; either expresses the same rule — a nameplate must not span the
 // arena, because the foe's plate shares a side with your own Pokémon.
-const infoBlock = block('.pvp-plateinfo');
+const infoBlock = block('.bs-info');
 const infoPct = /(?:max-)?width:\s*(\d+)%/.exec(infoBlock);
 check('a nameplate is capped to part of the arena',
     infoPct && +infoPct[1] <= 65, infoPct ? infoPct[1] + '%' : 'uncapped');
@@ -88,18 +96,21 @@ check('and to an absolute width as well',
     /max-width:\s*\d+px/.test(infoBlock),
     'a percentage alone lets it sprawl on a wide screen');
 
-const sceneH = /height:\s*(\d+)px/.exec(block('.pvp-scene'));
+const sceneH = /height:\s*clamp\((\d+)px/.exec(block('.bs-stage'));
 check('the arena has a fixed height for the platforms to sit on',
     sceneH && +sceneH[1] >= 150, sceneH ? sceneH[1] + 'px' : 'auto');
 
 // Each sprite has to overlap its platform, or it floats above the ground.
-const foeTop = +/top:\s*(\d+)px/.exec(block('.pvp-sprite.foe-sprite'))[1];
-const foeH = size('.pvp-sprite.foe-sprite').h;
-const plateTop = +/top:\s*(\d+)px/.exec(block('.pvp-plate.foe-plate'))[1];
-const plateH = +/height:\s*(\d+)px/.exec(block('.pvp-plate.foe-plate'))[1];
+// The field is laid out in percentages of its height.
+const pct = (sel, prop) => +(new RegExp('(?:^|[;\\s])' + prop + ':\\s*(-?\\d+)%').exec(block(sel)) || [])[1];
+const foeEnds = pct('.bs-mon.foe', 'top') + pct('.bs-mon.foe', 'height');
+const padTop = pct('.bs-pad.foe', 'top'), padEnds = padTop + pct('.bs-pad.foe', 'height');
 check('the foe stands on its platform rather than above it',
-    foeTop + foeH > plateTop && foeTop + foeH <= plateTop + plateH,
-    `sprite ends ${foeTop + foeH}, platform spans ${plateTop}-${plateTop + plateH}`);
+    foeEnds > padTop && foeEnds <= padEnds, `sprite ends ${foeEnds}%, platform spans ${padTop}-${padEnds}%`);
+const meStarts = 100 - pct('.bs-mon.me', 'bottom') - pct('.bs-mon.me', 'height');
+const mePadTop = 100 - pct('.bs-pad.me', 'bottom') - pct('.bs-pad.me', 'height');
+check('and so does yours', 100 + Math.max(0, -pct('.bs-mon.me', 'bottom')) > mePadTop && meStarts < mePadTop,
+    `your sprite spans ${meStarts}-${100 + pct('.bs-mon.me', 'bottom') * -1}%, platform starts ${mePadTop}%`);
 
 console.log('\n=== the morph animation fits inside the overlay lifetime ===');
 const lifetime = +/EVOLUTION_OVERLAY_MS\s*=\s*(\d+)/.exec(ui)[1];

@@ -636,9 +636,11 @@ function snapshot(c, team) {
     if (!c) return null;
     return {
         name: c.name, spriteId: c.spriteId ?? c.speciesId, shiny: c.shiny === true,
-        hp: c.hp, maxHp: c.maxHp, status: c.status || null,
+        level: c.level, hp: c.hp, maxHp: c.maxHp, status: c.status || null,
         stages: { ...(c.stages || {}) }, confused: c.confusedTurns > 0,
-        megaOn: c.megaOn === true, index: Array.isArray(team) ? team.indexOf(c) : 0,
+        megaOn: c.megaOn === true, megaKey: c.megaKey || null,
+        legendary: c.legendary === true, custom: c.custom === true,
+        index: Array.isArray(team) ? team.indexOf(c) : 0,
     };
 }
 

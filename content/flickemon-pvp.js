@@ -66,21 +66,14 @@ class FlickemonPvp {
         this.local = null;     // { me, foe, myTeam, foeTeam, ... } from MY perspective
         this.pendingAction = null;
         this.lastTurnRendered = -1;
-        this.rewardClaimed = false;
-        this.rewardResult = null;
-        this.musicOn = false;      // is the battle theme ours to hand back?
+        this.scene = null;         // the battle screen, once a battle is on
+        this.cpu = null;           // a battle against the CPU, when one is on
 
         // Lobby state, kept across re-renders of the lobby screen.
         this.modeId = this.config.DEFAULT_PVP_MODE;
         this.rosterOpen = false;
         this.megaInfoOpen = false;
         this.rosterFilter = '';
-        this.lossRecorded = false;
-        this.switchPanelOpen = false;
-        // Armed but not yet spent: the Mega Evolve button is pressed, and the
-        // next move chosen will carry it. Cleared every turn, so an armed
-        // button never survives into a turn its owner did not arm it for.
-        this.megaArmed = false;
 
         // A hidden tab has nobody watching the battle, so reads there are pure
         // waste. Students alt-tab constantly, which makes this a real saving.
@@ -102,7 +95,7 @@ class FlickemonPvp {
     // ─────────────────────────── Entry ───────────────────────────
 
     async open() {
-        const modal = this.ui.createModalOverlay('PVP Battle');
+        const modal = this.ui.createModalOverlay('Battle');
         modal.overlay.classList.add('pvp-overlay');
         this.modal = modal;
         this.startClock();
@@ -113,16 +106,6 @@ class FlickemonPvp {
         modal.overlay.querySelector('.flickemon-modal-close')
             ?.addEventListener('click', () => this.leave());
 
-        const status = await this.engine.pvpMyCode();
-        if (!status || !status.signedIn) {
-            this.ui.renderSignInNeeded(modal.body, {
-                title: 'SIGN IN TO BATTLE',
-                sub: 'PVP needs an account so trainers can find each other.',
-                onSignedIn: async () => { await this.leave(); await this.open(); },
-            });
-            return;
-        }
-
         if (this.engine.getPvpTeam().length === 0) {
             modal.body.innerHTML = `<div class="pvp-notice">
                 <p class="pvp-8bit">NO TEAM</p>
@@ -131,13 +114,13 @@ class FlickemonPvp {
             return;
         }
 
-        this.myCode = status.code;
-        this.myName = (status.email || 'Trainer').split('@')[0];
+        // Only PVP needs an account. Battling the CPU is open to everyone, so a
+        // signed-out lobby still opens, with PVP's half offering sign-in.
+        const status = await this.engine.pvpMyCode().catch(() => null);
+        this.signedIn = Boolean(status && status.signedIn);
+        this.myCode = this.signedIn ? status.code : null;
+        this.myName = this.signedIn ? (status.email || 'Trainer').split('@')[0] : '';
         this.remote = null;
-        // A new battle is a new Mega Evolution. Both of these are per-battle
-        // and must not carry over from the last one.
-        this.megaArmed = false;
-        this.megaFlashed = new Set();
         this.renderLobby();
     }
 
@@ -155,14 +138,10 @@ class FlickemonPvp {
     renderLobby() {
         const mode = this.config.getPvpMode(this.modeId);
         const team = this.engine.buildPvpTeam(this.config.MAX_TEAM_SIZE);
-        const digits = this.myCode.split('').map(d => `<span class="pvp-digit">${d}</span>`).join('');
+        const fit = this.engine.canFieldPvpMode(mode.id);
 
         this.modal.body.innerHTML = `
             <div class="pvp-lobby">
-                <p class="pvp-8bit">YOUR CODE</p>
-                <div class="pvp-code">${digits}</div>
-                <p class="pvp-sub">Share this with a friend so they can challenge you.</p>
-
                 <p class="pvp-8bit small">FORMAT</p>
                 <div class="pvp-modes">
                     ${this.config.PVP_MODES.map(m => {
@@ -189,19 +168,42 @@ class FlickemonPvp {
 
                 ${this.renderPrizeList(mode)}
 
-                <button class="pvp-btn pvp-host-btn">WAIT FOR CHALLENGER</button>
+                <div class="pvp-cpu">
+                    <button class="pvp-btn pvp-cpu-btn" ${fit.ok ? '' : 'disabled'}>⚔ BATTLE THE CPU</button>
+                    <p class="pvp-sub">A computer trainer with a team as strong as yours. The prizes
+                        are the PVP prizes, and losing or running away counts as a loss.</p>
+                </div>
 
-                <div class="pvp-divider"><span>OR</span></div>
-
-                <p class="pvp-8bit small">ENTER THEIR CODE</p>
-                <p class="pvp-sub">The host picks the format — yours is only used when you host.</p>
-                <input class="pvp-code-input" inputmode="numeric" maxlength="6" placeholder="000000"/>
-                <button class="pvp-btn pvp-join-btn">CHALLENGE</button>
+                <div class="pvp-divider"><span>OR BATTLE A TRAINER</span></div>
+                ${this.signedIn ? this.renderPvpJoin() : '<div class="pvp-signin-slot"></div>'}
                 <p class="pvp-error"></p>
             </div>
         `;
 
         this.bindLobby(mode);
+    }
+
+    /** PVP's half of the lobby: my code to share, or theirs to enter. */
+    renderPvpJoin() {
+        const digits = this.myCode.split('').map(d => `<span class="pvp-digit">${d}</span>`).join('');
+        return `
+            <p class="pvp-8bit small">YOUR CODE</p>
+            <div class="pvp-code">${digits}</div>
+            <p class="pvp-sub">Share this with a friend so they can challenge you.</p>
+            <button class="pvp-btn pvp-host-btn">WAIT FOR CHALLENGER</button>
+            <p class="pvp-8bit small">OR ENTER THEIR CODE</p>
+            <p class="pvp-sub">The host picks the format — yours is only used when you host.</p>
+            <input class="pvp-code-input" inputmode="numeric" maxlength="6" placeholder="000000"/>
+            <button class="pvp-btn pvp-join-btn">CHALLENGE</button>`;
+    }
+
+    /** The line-up's instanceIds, in the order buildPvpTeam builds its combatants. */
+    lineupIds() {
+        const party = this.engine.getParty();
+        return this.engine.getPvpTeam().filter(id => {
+            const member = party.find(p => p.instanceId === id);
+            return member && this.config.getSpeciesById(member.speciesId);
+        });
     }
 
     /** The line-up strip, plus the roster editor when it is open. */
@@ -213,20 +215,25 @@ class FlickemonPvp {
         // its base form and transforms only if its trainer spends their one
         // Mega Evolution on it. So the strip marks who CAN, which is the thing
         // worth knowing while deciding a line-up.
-        const chip = (c, out) => `
-            <div class="pvp-team-chip ${out ? 'benched' : ''} ${c.megaKey ? 'has-stone' : ''} ${c.shiny ? 'is-shiny' : ''}"
-                 title="${esc(c.name)} Lv${c.level}${c.shiny ? ' ✦ shiny' : ''}${c.megaKey ? ` — can become ${esc(c.megaName)}` : ''}${out ? ' — benched in this format' : ''}">
+        // Each chip opens the move editor for that Pokémon: the line-up is
+        // where a trainer is already thinking about the next battle.
+        const ids = this.lineupIds();
+        const chip = (c, out, i) => `
+            <button class="pvp-team-chip ${out ? 'benched' : ''} ${c.megaKey ? 'has-stone' : ''} ${c.shiny ? 'is-shiny' : ''}"
+                 data-instance="${ids[i] || ''}"
+                 title="${esc(c.name)} Lv${c.level}${c.shiny ? ' ✦ shiny' : ''}${c.megaKey ? ` — can become ${esc(c.megaName)}` : ''}${out ? ' — benched in this format' : ''} — tap to choose its moves">
                 <img src="${this.config.getSpriteUrl(c.spriteId ?? c.speciesId, c.shiny)}" alt="${esc(c.name)}"/>
                 <span>Lv${c.level}</span>
                 ${c.megaKey ? `<span class="pvp-chip-stone" aria-hidden="true">◆</span>` : ''}
-            </div>`;
+            </button>`;
 
         return `
-            <p class="pvp-8bit small">YOUR PVP LINE-UP ${fielded.length}/${mode.size}</p>
+            <p class="pvp-8bit small">YOUR LINE-UP ${fielded.length}/${mode.size}</p>
             <div class="pvp-team-strip">
-                ${fielded.map(c => chip(c, false)).join('')}
-                ${benched.map(c => chip(c, true)).join('')}
+                ${fielded.map((c, i) => chip(c, false, i)).join('')}
+                ${benched.map((c, i) => chip(c, true, fielded.length + i)).join('')}
             </div>
+            <p class="pvp-sub small">Tap a Pokémon to choose the four moves it battles with.</p>
             ${benched.length ? `<p class="pvp-sub">The faded ${benched.length === 1 ? 'one stays' : 'ones stay'}
                 behind in ${mode.label} — pick a bigger format or reorder below.</p>` : ''}
             <button class="pvp-btn ghost pvp-roster-btn">${this.rosterOpen ? 'DONE' : 'EDIT LINE-UP'}</button>
@@ -506,7 +513,27 @@ class FlickemonPvp {
             });
         });
 
-        body.querySelector('.pvp-host-btn').addEventListener('click', async () => {
+        body.querySelectorAll('.pvp-team-strip .pvp-team-chip[data-instance]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (!btn.dataset.instance) return;
+                this.ui.moveEditor()?.open(btn.dataset.instance, {
+                    onClose: () => { if (this.modal && !this.cpu && !this.code) this.renderLobby(); },
+                });
+            });
+        });
+
+        body.querySelector('.pvp-cpu-btn')?.addEventListener('click', () => this.startCpu(mode));
+
+        const signInSlot = body.querySelector('.pvp-signin-slot');
+        if (signInSlot) {
+            this.ui.renderSignInNeeded(signInSlot, {
+                title: 'SIGN IN FOR PVP',
+                sub: 'Battling other trainers needs an account so they can find you.',
+                onSignedIn: async () => { await this.leave(); await this.open(); },
+            });
+        }
+
+        body.querySelector('.pvp-host-btn')?.addEventListener('click', async () => {
             err.classList.remove('visible');
             try {
                 const fit = this.engine.canFieldPvpMode(mode.id);
@@ -527,7 +554,7 @@ class FlickemonPvp {
             } catch (e) { fail(e.message); }
         });
 
-        body.querySelector('.pvp-join-btn').addEventListener('click', async () => {
+        body.querySelector('.pvp-join-btn')?.addEventListener('click', async () => {
             err.classList.remove('visible');
             const code = (body.querySelector('.pvp-code-input').value || '').trim();
             if (!/^\d{6}$/.test(code)) return fail('Enter the 6 digits of their code.');
@@ -535,6 +562,17 @@ class FlickemonPvp {
                 await this.confirmJoin(code);
             } catch (e) { fail(e.message); }
         });
+    }
+
+    /** A battle against the CPU, in the lobby's format and with its line-up. */
+    startCpu(mode) {
+        if (!this.engine.canFieldPvpMode(mode.id).ok || !window.FlickemonPve) return;
+        this.cpu = new window.FlickemonPve({
+            engine: this.engine, ui: this.ui, modal: this.modal, mode,
+            onExit: () => { this.cpu = null; if (this.modal) this.renderLobby(); },
+            onClose: () => { this.cpu = null; this.leave(); },
+        });
+        this.cpu.start().catch(e => console.error('[Flickémon] CPU battle failed:', e));
     }
 
     /**
@@ -763,13 +801,20 @@ class FlickemonPvp {
     }
 
     async tick() {
-        if (!this.code) return;
+        if (!this.code || this.animating) return;
         const res = await this.engine.pvpRead(this.code);
         const battle = res && res.battle;
         if (!battle) return this.onOpponentLeft();
+        // A turn may have started playing while this read was out; it will
+        // ask for the next read itself when it finishes.
+        if (this.animating) return;
 
         const st = battle.state || {};
         if (st.phase === 'waiting') return;
+
+        // Worked out before the new document replaces the old one, because the
+        // old one is the state the missed turn has to be replayed from.
+        const missed = this.replayFor(this.remote, battle);
 
         this.remote = battle;
         this.syncLocalFrom(battle);
@@ -795,12 +840,36 @@ class FlickemonPvp {
             }
         }
 
+        if (missed) {
+            this.lastTurnRendered = st.turn;
+            this.pendingAction = null;
+            await this.playTurn(missed.events);
+            return;
+        }
+
         if (st.turn !== this.lastTurnRendered) {
             this.lastTurnRendered = st.turn;
             this.pendingAction = null;
-            this.megaArmed = false;
         }
         this.renderBattle();
+    }
+
+    /**
+     * A turn the other client resolved and published before this one read
+     * both actions — the usual case for the guest, since the host resolves the
+     * moment its own action lands. The document keeps the turn's two actions
+     * in `played`, so it is replayed here from the previous state with the
+     * same seed, and animated like any other. Null when there is nothing to
+     * replay, or this client already resolved it.
+     */
+    replayFor(prev, battle) {
+        const st = battle.state || {};
+        const before = prev && prev.state;
+        const played = st.played;
+        if (!played || !before || played.turn !== before.turn || st.turn !== before.turn + 1) return null;
+        if (this.lastTurnRendered >= st.turn) return null;
+        const from = { ...battle, state: { ...before, hostAction: played.hostAction, guestAction: played.guestAction } };
+        return before.phase === 'switching' ? this.computeSwitches(from) : this.computeTurn(from);
     }
 
     // ────────────────────── Battle state helpers ──────────────────────
@@ -873,16 +942,17 @@ class FlickemonPvp {
     }
 
     /**
-     * Replays one turn locally and, if I am the host, publishes the result.
+     * One turn, worked out from the document alone: the next state, and the
+     * events to animate it with. Pure, so it serves both a turn resolved here
+     * and one replayed from `played` (see replayFor).
      *
      * The teams are cloned whole rather than just the two active Pokémon: damage
      * has to persist on a Pokémon that gets switched out, and the switch logic
      * in the battle core moves `state.p1` to a member of `state.p1Team`, so the
      * active must be a reference into that array rather than a copy of it.
      */
-    async resolveTurn(battle) {
+    computeTurn(battle) {
         const st = battle.state;
-        const iAmHost = this.role === 'host';
 
         // p1 is always the host, on both clients, so the seeded rolls line up.
         const p1Team = JSON.parse(JSON.stringify(st.hostTeam));
@@ -893,20 +963,23 @@ class FlickemonPvp {
             p2: p2Team[st.guestIndex ?? 0],
         };
 
-        const log = this.B.resolveTurn(state, st.hostAction, st.guestAction, `${this.code}:${st.turn}`);
+        const events = [];
+        const log = this.B.resolveTurn(state, st.hostAction, st.guestAction, `${this.code}:${st.turn}`, events);
+        const say = (line) => { log.push(line); events.push({ kind: 'text', text: line }); };
 
         const next = {
             ...st,
             turn: st.turn + 1,
             hostAction: null,
             guestAction: null,
+            // Kept so a client that never saw both actions can replay the turn.
+            played: { turn: st.turn, hostAction: st.hostAction, guestAction: st.guestAction },
             hostTeam: p1Team,
             guestTeam: p2Team,
             // A voluntary switch moves the active, so read the index back off
             // the arrays rather than assuming it is unchanged.
             hostIndex: Math.max(0, p1Team.indexOf(state.p1)),
             guestIndex: Math.max(0, p2Team.indexOf(state.p2)),
-            log: [...(st.log || []), ...log].slice(-40),
         };
 
         // A side is beaten when its whole team is down — the first faint only
@@ -919,52 +992,45 @@ class FlickemonPvp {
         if (!hostAlive || !guestAlive) {
             next.phase = 'over';
             next.winner = !hostAlive ? 'guest' : 'host';
-            next.log.push(!hostAlive
-                ? `${battle.guestName} wins!`
-                : `${battle.hostName} wins!`);
+            say(!hostAlive ? `${battle.guestName} wins!` : `${battle.hostName} wins!`);
         } else if (next.turn > limit) {
             // A stall, not a match. Decided the way competitive Pokémon decides
             // one: most left standing, then the healthiest team.
             next.phase = 'over';
             next.winner = this.config.pvpStallWinner(p1Team, p2Team);
             next.stalled = true;
-            next.log.push(`Time! The battle ran to ${limit} turns.`);
-            next.log.push(next.winner === null
+            say(`Time! The battle ran to ${limit} turns.`);
+            say(next.winner === null
                 ? "It's a draw — both teams are equally worn down."
                 : `${next.winner === 'host' ? battle.hostName : battle.guestName} wins on remaining Pokémon!`);
         } else {
             const owed = this.sidesOwedSwitch(next);
             if (owed.host || owed.guest) {
                 next.phase = 'switching';
-                next.log.push(owed.host && owed.guest
+                say(owed.host && owed.guest
                     ? 'Both trainers must send out another Pokémon!'
                     : `${owed.host ? battle.hostName : battle.guestName} must send out another Pokémon!`);
             }
         }
-
-        // Both clients compute this; the host writes to avoid a needless double
-        // write. The guest still has the result locally either way.
-        if (iAmHost) await this.engine.pvpCommit(this.code, next);
-
-        this.commitLocal(battle, next);
+        next.log = [...(st.log || []), ...log].slice(-40);
+        return { next, events };
     }
 
     /**
-     * Puts the chosen replacements on the field and resumes.
+     * Puts the chosen replacements on the field. Pure like computeTurn.
      *
      * Kept out of the battle core deliberately: it consumes no rng() call, so a
      * faint cannot shift the roll sequence that the rest of the match depends on.
      */
-    async applySwitches(battle) {
+    computeSwitches(battle) {
         const st = battle.state;
-        const iAmHost = this.role === 'host';
-
         const hostTeam  = JSON.parse(JSON.stringify(st.hostTeam));
         const guestTeam = JSON.parse(JSON.stringify(st.guestTeam));
         const need = this.sidesOwedSwitch(st);
         const log = [];
+        const placed = [];
 
-        const place = (team, currentIndex, action, name) => {
+        const place = (side, team, currentIndex, action, name) => {
             if (!action || action.type !== 'switchIn') return currentIndex;
             const picked = team[action.index];
             // Falling back to the first survivor keeps the battle moving if the
@@ -974,15 +1040,22 @@ class FlickemonPvp {
                 : team.findIndex(c => c.hp > 0);
             if (index < 0) return currentIndex;
             log.push(`${name} sent out ${team[index].name}!`);
+            placed.push({ side, text: log[log.length - 1] });
             return index;
         };
 
         const hostIndex = need.host
-            ? place(hostTeam, st.hostIndex ?? 0, st.hostAction, battle.hostName)
+            ? place('p1', hostTeam, st.hostIndex ?? 0, st.hostAction, battle.hostName)
             : (st.hostIndex ?? 0);
         const guestIndex = need.guest
-            ? place(guestTeam, st.guestIndex ?? 0, st.guestAction, battle.guestName)
+            ? place('p2', guestTeam, st.guestIndex ?? 0, st.guestAction, battle.guestName)
             : (st.guestIndex ?? 0);
+
+        const snap = () => ({
+            p1: this.B.snapshot(hostTeam[hostIndex], hostTeam),
+            p2: this.B.snapshot(guestTeam[guestIndex], guestTeam),
+        });
+        const events = placed.map(p => ({ kind: 'sendout', side: p.side, text: p.text, ...snap() }));
 
         const next = {
             ...st,
@@ -990,551 +1063,248 @@ class FlickemonPvp {
             turn: st.turn + 1,
             hostAction: null,
             guestAction: null,
+            played: { turn: st.turn, hostAction: st.hostAction, guestAction: st.guestAction },
             hostTeam, guestTeam,
             hostIndex, guestIndex,
             log: [...(st.log || []), ...log].slice(-40),
         };
-
-        if (iAmHost) await this.engine.pvpCommit(this.code, next);
-
-        this.commitLocal(battle, next);
+        return { next, events };
     }
 
-    /** Adopt a freshly computed state as my own view and redraw. */
-    commitLocal(battle, next) {
+    /** Resolves the turn here and, if I am the host, publishes the result. */
+    async resolveTurn(battle) {
+        const { next, events } = this.computeTurn(battle);
+        // Both clients compute this; the host writes to avoid a needless double
+        // write. The guest still has the result locally either way.
+        if (this.role === 'host') await this.engine.pvpCommit(this.code, next);
+        await this.commitLocal(battle, next, events);
+    }
+
+    async applySwitches(battle) {
+        const { next, events } = this.computeSwitches(battle);
+        if (this.role === 'host') await this.engine.pvpCommit(this.code, next);
+        await this.commitLocal(battle, next, events);
+    }
+
+    /** Adopt a freshly computed state as my own view, and play how it got there. */
+    async commitLocal(battle, next, events) {
         this.remote = { ...battle, state: next };
         this.lastTurnRendered = next.turn;
         this.pendingAction = null;
-        this.switchPanelOpen = false;
-        this.megaArmed = false;
         this.syncLocalFrom(this.remote);
+        await this.playTurn(events);
+    }
+
+    /**
+     * Animates a turn, with polling held off until it is over: a read landing
+     * mid-animation would otherwise redraw the screen under it.
+     */
+    async playTurn(events) {
+        if (!this.scene) return this.renderBattle();
+        this.animating = true;
+        try {
+            await this.scene.play(events, this.view());
+        } finally {
+            this.animating = false;
+        }
         this.renderBattle();
     }
 
     // ─────────────────────────── Battle screen ───────────────────────────
 
+    view() {
+        const { myTeam, foeTeam, myIndex, foeIndex } = this.local;
+        return { myTeam, foeTeam, myIndex, foeIndex };
+    }
+
+    opponentName() {
+        const b = this.remote || {};
+        return (this.role === 'host' ? b.guestName : b.hostName) || 'The other trainer';
+    }
+
+    /**
+     * Brings the screen up to date with the document. Runs on every read, so
+     * the command menu is only rebuilt when what it offers has changed: a read
+     * every few seconds must not throw a player out of the move list.
+     */
     renderBattle() {
-        if (!this.local) return;
-        const { me, foe, log, phase, myTeam, foeTeam, myIndex, foeIndex } = this.local;
+        if (!this.local || !this.modal) return;
+        if (!this.scene) { this.mountScene(); return; }
+        if (this.animating || this.introPlaying) return;
+
         const st = this.remote?.state || {};
+        const phase = this.local.phase;
+        this.scene.show(this.view());
+
+        if (phase === 'over') { this.showResult(st); return; }
+
+        const key = `${st.turn}:${phase}:${this.pendingAction ? 1 : 0}:${this.iMustSwitch() ? 1 : 0}`;
+        if (key === this.commandKey) return;
+        this.commandKey = key;
+
+        if (phase === 'switching') {
+            if (this.iMustSwitch() && !this.pendingAction) {
+                this.scene.commands('forced', { onAction: a => this.send(a) });
+            } else {
+                this.scene.commands('wait', { waitText: `Waiting for ${this.opponentName()} to send out a Pokémon…` });
+            }
+            return;
+        }
+        if (this.pendingAction) {
+            this.scene.commands('wait', { waitText: `Waiting for ${this.opponentName()}…` });
+            return;
+        }
+        this.scene.commands('main', {
+            canMega: this.canMegaNow(),
+            runLabel: 'RUN',
+            onAction: (a) => {
+                // Checked again when the move is sent, not trusted from when
+                // the menu was drawn.
+                if (a.mega && !this.canMegaNow()) delete a.mega;
+                this.send(a);
+            },
+            onRun: () => this.confirmRun(),
+        });
+    }
+
+    /** The first sight of the battle: the screen, the music, and both sides arriving. */
+    async mountScene() {
+        this.scene = new window.FlickemonBattleScene({ ui: this.ui, mySide: this.role === 'host' ? 'p1' : 'p2' });
+        this.scene.mount(this.modal.body, { tag: this.mode.label });
+        this.scene.show(this.view());
+        this.scene.startMusic();
+        this.introPlaying = true;
+        const them = this.opponentName();
+        try {
+            await this.scene.intro({
+                foeIntro: `${them} wants to battle!`,
+                foeSends: `${them} sent out ${this.local.foe.name}!`,
+                mySends: `Go, ${this.local.me.name}!`,
+            });
+        } finally {
+            this.introPlaying = false;
+        }
+        this.commandKey = null;
+        this.renderBattle();
+    }
+
+    /**
+     * The result, once per battle: the prize for a win, the lockout for a
+     * loss, nothing for a draw. A draw is not a defeat — nobody was beaten,
+     * so nobody carries the lockout. Recorded on the loser's own device, so it
+     * is the person who lost who carries it.
+     */
+    showResult(st) {
+        if (this.resultShown) return;
+        this.resultShown = true;
+        this.stopPolling();
+        const drawn = !st.winner;
+        const iWon = !drawn && ((st.winner === 'host') === (this.role === 'host'));
+        const outcome = drawn ? 'draw' : iWon ? 'win' : 'lose';
+        const Scene = window.FlickemonBattleScene;
+        const scene = this.scene;
         const mode = this.mode;
+        const buttons = [
+            { label: 'BACK TO LOBBY', onClick: () => this.backToLobby() },
+            { label: 'CLOSE', onClick: () => this.leave() },
+        ];
 
-        const hpPct = c => Math.max(0, Math.round((c.hp / c.maxHp) * 100));
-        const hpClass = p => p > 50 ? 'ok' : p > 20 ? 'warn' : 'low';
-        const badge = c => c.status
-            ? `<span class="pvp-status ${c.status}">${this.B.STATUS_LABEL[c.status]}</span>` : '';
-
-        // Stage changes are invisible without this, and an invisible mechanic
-        // is one nobody plays around: a +2 Attack means nothing to the other
-        // player if their screen looks exactly the same as before.
-        const stages = (c) => {
-            const st = (c && c.stages) || {};
-            const SHORT = { attack: 'ATK', defense: 'DEF', speed: 'SPE' };
-            const out = Object.entries(SHORT)
-                .map(([stat, label]) => {
-                    const n = Math.max(-6, Math.min(6, Number(st[stat]) || 0));
-                    if (!n) return '';
-                    // The multiplier, not the stage: "ATK x2" says what it does
-                    // to the next hit. "ATK +2" asks you to remember a table.
-                    const mult = n >= 0 ? (2 + n) / 2 : 2 / (2 - n);
-                    const shown = Number.isInteger(mult) ? mult : mult.toFixed(2).replace(/0+$/, '');
-                    return `<span class="pvp-stage ${n > 0 ? 'up' : 'down'}"
-                                  title="${label} ${n > 0 ? '+' : ''}${n}">${label} \u00d7${shown}</span>`;
-                })
-                .join('');
-            const conf = c && c.confusedTurns > 0
-                ? '<span class="pvp-stage confused" title="Confused">CNF</span>' : '';
-            return out + conf;
-        };
-        // Worth knowing what you are up against before choosing a move. The
-        // stone shows on a Pokémon that COULD transform, filled once it has —
-        // so both trainers can see the threat coming, as they can in the games.
-        const boost = this.config.MEGA_STAT_BOOST;
-        const megaMark = (c) => {
-            if (c.megaOn) {
-                return `<span class="pvp-rarity mega" title="Mega — ATK ×${boost.attack}, DEF ×${boost.defense}, SPD ×${boost.speed}">◆</span>`;
-            }
-            if (c.megaKey) {
-                return `<span class="pvp-rarity mega armed" title="Holds a Mega Stone — can become ${esc(c.megaName || 'its Mega form')}">◇</span>`;
-            }
-            return '';
-        };
-        const rarity = c => `${c.legendary ? '<span class="pvp-rarity legendary" title="Legendary">★</span>' : ''}`
-                          + `${c.custom ? `<span class="pvp-rarity custom" title="${esc(this.config.CUSTOM_LABEL)}">${this.config.CUSTOM_MARK}</span>` : ''}`
-                          + `${c.shiny ? '<span class="pvp-rarity shiny" title="Shiny">✦</span>' : ''}`
-                          + megaMark(c);
-
-        // The transformation flash, played once per Pokémon per battle. Keyed
-        // on which team slot it is rather than on "did this change since last
-        // render", because renderBattle runs on every poll and a switch away
-        // and back would otherwise replay it.
-        this.megaFlashed = this.megaFlashed || new Set();
-        const flashKey = (side, i) => `${side}:${i}`;
-        const flashes = (side, c, i) => {
-            if (!c || c.megaOn !== true || this.megaFlashed.has(flashKey(side, i))) return '';
-            this.megaFlashed.add(flashKey(side, i));
-            return ' just-megaed';
-        };
-        const myFlash = flashes('me', me, myIndex);
-        const foeFlash = flashes('foe', foe, foeIndex);
-
-        const over = phase === 'over';
-        const drawn = over && !st.winner;
-
-        // The result screen is where a win tells you to go and spend the boost
-        // on a lecture, so the theme stops there rather than looping under it.
-        if (over) this.stopBattleMusic();
-        else this.startBattleMusic();
-
-        const iWon = over && !drawn && ((st.winner === 'host') === (this.role === 'host'));
-
-        // Claim the victory reward once, on the first render that shows a win.
-        // renderBattle runs on every poll, so the flag is what keeps a single
-        // win from being claimed repeatedly. The format sets how long it runs.
-        if (iWon && !this.rewardClaimed) {
-            this.rewardClaimed = true;
+        if (outcome === 'win') {
+            scene.result({ outcome, html: Scene.rewardHtml(null, mode), buttons });
             this.engine.grantPvpReward(mode.rewardMs)
                 .then(res => {
-                    this.rewardResult = res;
-                    this.renderBattle();
+                    if (this.scene === scene) scene.setResultBody(Scene.rewardHtml(res, mode));
                     // `scene` is the engine's answer to "did this win actually
-                    // transform something, for the first time". A dormant stone
-                    // changes nothing yet, and a second stone for a Pokémon
-                    // already wearing its other form changes nothing either;
-                    // both get the notice and no takeover.
+                    // transform something, for the first time".
                     if (res.granted && res.kind === 'stone' && res.scene) {
-                        const member = this.engine.getParty()
-                            .find(p => p.instanceId === res.instanceId);
+                        const member = this.engine.getParty().find(p => p.instanceId === res.instanceId);
                         this.ui.showMegaOverlay(res.stone, member);
                     }
                 })
                 .catch(() => {});
-        }
-
-        // A defeat starts the no-reward window. Same once-only guard, for the
-        // same reason — and recorded on the loser's own device, so it is the
-        // person who lost who carries it.
-        // A draw is not a defeat: nobody was beaten, so nobody carries the
-        // lockout. Without the `drawn` guard a timed-out battle would punish
-        // both players for a stalemate neither chose.
-        if (over && !iWon && !drawn && !this.lossRecorded) {
-            this.lossRecorded = true;
+        } else if (outcome === 'lose') {
+            scene.result({ outcome, html: '', buttons });
             this.engine.recordPvpLoss()
-                .then(() => this.renderBattle())
+                .then(() => { if (this.scene === scene) scene.setResultBody(Scene.lossHtml(this.engine.getRewardLock())); })
                 .catch(() => {});
+        } else {
+            scene.result({ outcome, buttons, html:
+                '<p class="pvp-sub">Time ran out with both teams equally worn down. No boost, and no lockout.</p>' });
         }
+    }
 
-        this.modal.body.innerHTML = `
-            <div class="pvp-battle">
-                ${this.renderAudioToggle()}
-                <div class="pvp-mode-tag">${mode.label}</div>
-                <div class="pvp-field">
-                    <!-- The diagonal the series has used since 1996: the foe up
-                         and to the right, you down and to the left, each on its
-                         own platform. Absolute placement rather than flex rows,
-                         because that composition is the whole look. -->
-                    <div class="pvp-scene">
-                        <!-- Sky and ground are separate layers so each can be
-                             textured on its own terms: clouds and a treeline
-                             above the horizon, furrows and scrub below it.
-                             Doing it in one background means every texture has
-                             to be clipped to half the box, which CSS makes
-                             far more painful than two divs. -->
-                        <div class="pvp-sky"></div>
-                        <div class="pvp-ground"></div>
-                        <div class="pvp-plate foe-plate"></div>
-                        <div class="pvp-plate my-plate"></div>
-
-                        <img class="pvp-sprite foe-sprite${foe.shiny ? ' is-shiny' : ''}${foe.megaForm ? ' is-mega' : ''}${foeFlash}"
-                             src="${this.config.getSpriteUrl(foe.spriteId ?? foe.speciesId, foe.shiny)}"
-                             onerror="this.classList.add('sprite-missing'); this.removeAttribute('src');"
-                             alt="${esc(foe.name)}"/>
-                        <img class="pvp-sprite my-sprite${me.shiny ? ' is-shiny' : ''}${me.megaForm ? ' is-mega' : ''}${myFlash}"
-                             src="${this.config.getBackSpriteUrl(me.spriteId ?? me.speciesId, me.shiny)}"
-                             onerror="this.src='${this.config.getSpriteUrl(me.spriteId ?? me.speciesId, me.shiny)}'"
-                             alt="${esc(me.name)}"/>
-
-                        <div class="pvp-plateinfo foe-info">
-                            ${stages(foe)}
-                            <div class="pvp-nameplate">
-                                <div class="pvp-plate-top">
-                                    <span class="pvp-mon-name">${esc(foe.name)}</span>
-                                    <span class="pvp-mon-lv">Lv${foe.level}</span>
-                                    <span class="pvp-plate-marks">${rarity(foe)}${badge(foe)}</span>
-                                </div>
-                                <div class="pvp-hp-row">
-                                    <span class="pvp-hp-tag">HP</span>
-                                    <div class="pvp-hp"><div class="pvp-hp-fill ${hpClass(hpPct(foe))}" style="width:${hpPct(foe)}%"></div></div>
-                                    ${this.renderBalls(foeTeam, foeIndex)}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="pvp-plateinfo my-info">
-                            ${stages(me)}
-                            <div class="pvp-nameplate">
-                                <div class="pvp-plate-top">
-                                    <span class="pvp-mon-name">${esc(me.name)}</span>
-                                    <span class="pvp-mon-lv">Lv${me.level}</span>
-                                    <span class="pvp-plate-marks">${rarity(me)}${badge(me)}</span>
-                                </div>
-                                <div class="pvp-hp-row">
-                                    <span class="pvp-hp-tag">HP</span>
-                                    <div class="pvp-hp"><div class="pvp-hp-fill ${hpClass(hpPct(me))}" style="width:${hpPct(me)}%"></div></div>
-                                    <span class="pvp-hp-num">${me.hp}/${me.maxHp}</span>
-                                    ${this.renderBalls(myTeam, myIndex)}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="pvp-log">${(log || []).slice(-4).map(l => `<div>${esc(l)}</div>`).join('')}</div>
-
-                ${over ? `
-                    <div class="pvp-result ${drawn ? 'draw' : iWon ? 'win' : 'lose'}">
-                        <p class="pvp-8bit">${drawn ? 'DRAW' : iWon ? 'YOU WIN!' : 'YOU LOSE...'}</p>
-                        ${drawn
-                            ? '<p class="pvp-sub">Time ran out with both teams equally worn down. No boost, and no lockout.</p>'
-                            : iWon ? this.renderRewardNotice() : this.renderLossNotice()}
-                        <button class="pvp-btn pvp-exit-btn">BACK</button>
-                    </div>
-                ` : this.renderActions(me, myTeam, myIndex, phase)}
+    /** RUN asks first, because it ends the battle for both trainers. */
+    confirmRun() {
+        this.scene.prompt('Leave the battle? It ends for both of you, and nobody wins a prize.');
+        this.scene.panel.innerHTML = `
+            <div class="bs-main">
+                <button class="bs-cmd run" data-leave="1">LEAVE</button>
+                <button class="bs-cmd fight" data-stay="1" style="grid-column: span 2">KEEP FIGHTING</button>
             </div>`;
-
-        this.bindBattle();
-    }
-
-    /**
-     * A speaker in the corner of the battle screen.
-     *
-     * The music dock sits under the modal overlay, so while a battle is on
-     * screen there is no other way to silence the theme — and someone in a
-     * library needs one button, not a trip out of the battle and back.
-     * Nothing is drawn at all when no battle theme is configured.
-     */
-    renderAudioToggle() {
-        if (!this.musicOn) return '';
-        const st = this.ui.music && this.ui.music.getState();
-        const on = Boolean(st && st.playing);
-        const label = on ? 'Mute the battle theme' : 'Play the battle theme';
-        return `<button class="pvp-audio${on ? '' : ' off'}" title="${label}"
-                        aria-label="${label}">♪</button>`;
-    }
-
-    /** One marker per Pokémon: filled if it can still fight, hollow if it can't. */
-    renderBalls(team, index) {
-        if (!team || team.length < 2) return '';
-        return `<span class="pvp-balls">${team.map((c, i) => {
-            const cls = c.hp <= 0 ? 'out' : i === index ? 'active' : 'ready';
-            return `<span class="pvp-ball ${cls}" title="${esc(c.name)} ${c.hp <= 0 ? '— fainted' : `${c.hp}/${c.maxHp}`}"></span>`;
-        }).join('')}</span>`;
-    }
-
-    /** Moves, a forced replacement, or a wait — whichever the phase calls for. */
-    renderActions(me, myTeam, myIndex, phase) {
-        const bench = (myTeam || [])
-            .map((c, i) => ({ c, i }))
-            .filter(({ c, i }) => i !== myIndex && c.hp > 0);
-
-        if (phase === 'switching') {
-            if (!this.iMustSwitch()) {
-                return `<p class="pvp-turn">WAITING FOR OPPONENT...</p>`;
-            }
-            return `
-                <p class="pvp-8bit small">${esc(me.name)} FAINTED — CHOOSE THE NEXT</p>
-                ${this.renderBench(bench, 'switchin-btn')}
-            `;
-        }
-
-        if (this.switchPanelOpen) {
-            return `
-                <p class="pvp-8bit small">SWITCH — COSTS YOUR TURN</p>
-                ${this.renderBench(bench, 'switch-btn')}
-                <button class="pvp-btn ghost pvp-cancel-switch">BACK TO MOVES</button>
-            `;
-        }
-
-        // What a move actually does, since half of them no longer deal damage
-        // and "GRASS · 15/15" says nothing about Sleep Powder.
-        const moveHint = (m) => {
-            const bits = [];
-            if (m.power) bits.push(`${m.power} pow`);
-            if (m.stages) {
-                const who = m.stagesTarget === 'self' ? 'your' : 'foe';
-                bits.push(Object.entries(m.stages)
-                    .map(([k, v]) => `${who} ${k.slice(0, 3).toUpperCase()} ${v > 0 ? '+' : ''}${v}`)
-                    .join(' '));
-            }
-            if (m.heal) bits.push(`heal ${Math.round(m.heal * 100)}%`);
-            if (m.effect && m.effect !== 'flinch') {
-                const label = m.effect === 'confuse' ? 'confuse' : this.B.STATUS_LABEL[m.effect] || m.effect;
-                bits.push(m.chance >= 1 ? label : `${label} ${Math.round((m.chance || 0) * 100)}%`);
-            }
-            return bits.join(' · ');
-        };
-
-        // Mega Evolution rides along with a move, exactly as it does in the
-        // games: you arm it, then pick what to do, and the transformation
-        // happens first. Drawn above the moves so it reads as a decision about
-        // the turn rather than a fifth thing to attack with.
-        //
-        // Hidden rather than disabled when there is nothing to use. Most
-        // Pokémon will never hold a stone, and a permanently dead button on
-        // every battle screen teaches players to ignore that corner.
-        const megaBtn = this.canMegaNow() ? `
-            <button class="pvp-mega-btn ${this.megaArmed ? 'armed' : ''}"
-                    ${this.pendingAction ? 'disabled' : ''}
-                    title="${this.megaArmed
-                        ? 'Armed — now choose a move'
-                        : `Become ${esc(me.megaName || 'its Mega form')} for the rest of the battle`}">
-                ${this.config.MEGA_STONE_SVG}
-                <span>${this.megaArmed ? 'MEGA READY — PICK A MOVE' : 'MEGA EVOLVE'}</span>
-            </button>` : '';
-
-        // Every move exhausted used to leave four disabled buttons and no legal
-        // action — a soft-lock. Struggle is what the games do instead.
-        const outOfPP = me.moves.every(m => m.ppLeft <= 0);
-        if (outOfPP) {
-            return `
-                ${megaBtn}
-                <div class="pvp-moves">
-                    <button class="pvp-move struggle" data-move="struggle"
-                            ${this.pendingAction ? 'disabled' : ''}>
-                        <span class="pvp-move-name">Struggle</span>
-                        <span class="pvp-move-meta">NO PP LEFT · HURTS YOU</span>
-                    </button>
-                </div>
-                ${bench.length ? `
-                    <button class="pvp-btn ghost pvp-switch-open" ${this.pendingAction ? 'disabled' : ''}>
-                        SWITCH (${bench.length})
-                    </button>` : ''}`;
-        }
-
-        return `
-            ${megaBtn}
-            <div class="pvp-moves">
-                ${me.moves.map(m => `
-                    <button class="pvp-move ${m.type}" data-move="${m.id}"
-                            ${this.pendingAction || m.ppLeft <= 0 ? 'disabled' : ''}>
-                        <span class="pvp-move-name">${esc(m.name)}</span>
-                        <span class="pvp-move-meta">${m.type.toUpperCase()} · ${m.ppLeft}/${m.pp}</span>
-                        <span class="pvp-move-hint">${esc(moveHint(m))}</span>
-                    </button>`).join('')}
-            </div>
-            ${bench.length ? `
-                <button class="pvp-btn ghost pvp-switch-open" ${this.pendingAction ? 'disabled' : ''}>
-                    SWITCH (${bench.length})
-                </button>` : ''}
-            <p class="pvp-turn">${this.pendingAction ? 'WAITING FOR OPPONENT...'
-                : this.megaArmed ? 'MEGA EVOLVING — CHOOSE A MOVE' : 'CHOOSE A MOVE'}</p>
-        `;
-    }
-
-    renderBench(bench, btnClass) {
-        if (bench.length === 0) return `<p class="pvp-turn">Nobody left to send out.</p>`;
-        return `<div class="pvp-bench">
-            ${bench.map(({ c, i }) => `
-                <button class="pvp-bench-mon ${btnClass} ${c.megaForm ? 'is-mega' : ''} ${c.shiny ? 'is-shiny' : ''}"
-                        data-index="${i}" ${this.pendingAction ? 'disabled' : ''}
-                        title="${esc(c.name)} Lv${c.level}${c.shiny ? ' ✦ shiny' : ''}${c.megaKey && !c.megaOn ? ' — holds a Mega Stone' : ''}">
-                    <img src="${this.config.getSpriteUrl(c.spriteId ?? c.speciesId, c.shiny)}" alt="${esc(c.name)}"/>
-                    <span class="pvp-bench-name">${esc(c.name)}</span>
-                    <span class="pvp-bench-hp">${c.hp}/${c.maxHp}</span>
-                </button>`).join('')}
-        </div>`;
-    }
-
-    bindBattle() {
-        const body = this.modal.body;
-
-        // Flipped straight away rather than waiting for the frame to confirm:
-        // pause() and play() set `playing` synchronously, and a mute button
-        // that looks unpressed for half a second reads as broken.
-        body.querySelector('.pvp-audio')?.addEventListener('click', (e) => {
-            const music = this.ui.music;
-            if (!music) return;
-            music.toggle();
-            const on = music.playing;
-            const btn = e.currentTarget;
-            btn.classList.toggle('off', !on);
-            btn.title = on ? 'Mute the battle theme' : 'Play the battle theme';
-            btn.setAttribute('aria-label', btn.title);
-        });
-
-        // Arms or disarms; nothing is sent until a move is chosen. Pressing it
-        // twice by mistake must be free, because the alternative is spending
-        // the only Mega Evolution of the battle on a misclick.
-        body.querySelector('.pvp-mega-btn')?.addEventListener('click', (e) => {
-            if (e.currentTarget.disabled || this.pendingAction) return;
-            this.megaArmed = !this.megaArmed;
+        this.scene.panel.querySelector('[data-leave]').addEventListener('click', () => this.leave());
+        this.scene.panel.querySelector('[data-stay]').addEventListener('click', () => {
+            this.commandKey = null;
             this.renderBattle();
         });
-
-        body.querySelectorAll('.pvp-move').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (btn.disabled) return;
-                const action = { type: 'move', moveId: btn.dataset.move };
-                // Only ever set when it is genuinely available: canMegaNow is
-                // re-checked here rather than trusted from the render, because
-                // a poll between drawing the button and pressing it can have
-                // changed the answer.
-                if (this.megaArmed && this.canMegaNow()) action.mega = true;
-                this.send(action);
-            });
-        });
-
-        body.querySelector('.pvp-switch-open')?.addEventListener('click', () => {
-            if (this.pendingAction) return;
-            this.switchPanelOpen = true;
-            this.renderBattle();
-        });
-        body.querySelector('.pvp-cancel-switch')?.addEventListener('click', () => {
-            this.switchPanelOpen = false;
-            this.renderBattle();
-        });
-
-        body.querySelectorAll('.switch-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (btn.disabled) return;
-                this.send({ type: 'switch', index: Number(btn.dataset.index) });
-            });
-        });
-        body.querySelectorAll('.switchin-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (btn.disabled) return;
-                this.send({ type: 'switchIn', index: Number(btn.dataset.index) });
-            });
-        });
-
-        body.querySelector('.pvp-exit-btn')?.addEventListener('click', () => this.leave());
     }
 
     /** Publish my action for this turn, then look at once for the opponent's. */
     async send(action) {
+        if (this.pendingAction) return;
         this.pendingAction = action;
-        this.switchPanelOpen = false;
+        this.commandKey = null;
         this.renderBattle();
         try {
-            await this.engine.pvpAction(this.code, this.pendingAction);
+            await this.engine.pvpAction(this.code, action);
             // They may already be waiting on me — check now rather than sitting
             // out the 12s my-turn gap that was just in effect.
             this.poll();
         } catch {
             this.pendingAction = null;
+            this.commandKey = null;
             this.renderBattle();
         }
     }
 
-    /** The prize, or an honest explanation of why there isn't one. */
-    renderRewardNotice() {
-        const res = this.rewardResult;
-        if (!res) return '<p class="pvp-sub">Claiming your reward…</p>';
-
-        // A lockout has no reward attached to name, so it is handled before
-        // the REWARD_INFO lookup rather than falling through it.
-        if (!res.granted && res.reason === 'locked') {
-            return `<div class="pvp-reward held">
-                <p class="pvp-8bit small">⛔ NO BOOST — RECENT LOSS</p>
-                <p class="pvp-sub pvp-lock-timer">A defeat costs you
-                ${Math.round(this.config.PVP_LOSS_LOCKOUT_MS / 60000)} minutes of prizes, and
-                <span class="pvp-lock-left">${this.config.formatCountdown(res.msLeft || 0)}</span>
-                of that is left. Win again after that and the draw pays as normal.</p>
-            </div>`;
-        }
-
-        // A stone is not a REWARD_INFO type, so it is handled before that lookup.
-        if (res.granted && res.kind === 'stone') {
-            return `<div class="pvp-reward won is-stone">
-                <p class="pvp-8bit small">◆ ${esc(res.stone.stone)}</p>
-                <p class="pvp-sub">${esc(res.holder)} won ${esc(res.stone.stone)}.
-                ${res.dormant
-                    ? `It cannot be used until ${esc(res.holder)} reaches its final form —
-                       the stone keeps waiting until then.`
-                    : `Turn it on in Game Hub → Party to become
-                       <b>${esc(res.stone.name)}</b> and deal 1.3x damage.`}</p>
-            </div>`;
-        }
-
-        const info = this.config.REWARD_INFO[res.reward && res.reward.type];
-        if (!info) return '';
-
-        if (!res.granted) {
-            return `<div class="pvp-reward held">
-                <p class="pvp-8bit small">${info.icon} ${info.label} STILL RUNNING</p>
-                <p class="pvp-sub pvp-boost-timer"><span class="pvp-boost-left">${this.config.formatCountdown(res.reward.msLeft || 0)}</span>
-                left. One boost at a time — go and spend it on a lecture, and the next
-                win can grant another.</p>
-            </div>`;
-        }
-
-        return `<div class="pvp-reward won">
-            <p class="pvp-8bit small">${info.icon} ${info.label}</p>
-            <p class="pvp-sub">${info.detail} Runs for ${this.mode.rewardLabel}.</p>
-        </div>`;
-    }
-
-    /** What the defeat cost, so the lockout is never a silent surprise later. */
-    renderLossNotice() {
-        const mins = Math.round(this.config.PVP_LOSS_LOCKOUT_MS / 60000);
-        return `<div class="pvp-reward held">
-            <p class="pvp-8bit small pvp-lock-timer">⛔ NO BOOST FOR
-               <span class="pvp-lock-left">${this.config.formatCountdown(this.engine.getRewardLock() || this.config.PVP_LOSS_LOCKOUT_MS)}</span></p>
-            <p class="pvp-sub">Nothing pays out for ${mins} min, even if you win again —
-            otherwise two trainers could take turns losing and collect every time.
-            Your line-up is saved; go and study, then come back.</p>
-        </div>`;
-    }
-
-    // ─────────────────────────── Battle music ───────────────────────────
-    //
-    // Only during an actual battle. The lobby is where one student reads six
-    // digits out to another, and music over that is an obstacle, not
-    // atmosphere.
-    //
-    // The page's existing player is reused rather than a second one created:
-    // two YouTube frames would talk over each other, and the rule that a
-    // lecture silences music lives on that one player — so a lecture starting
-    // mid-battle still wins, which is the whole point of the feature.
-
-    startBattleMusic() {
-        if (this.musicOn || !this.ui || typeof this.ui.getMusic !== 'function') return;
-        const music = this.ui.getMusic();
-        if (!music || typeof music.playBattleTheme !== 'function') return;
-        // False means the playlist file names no battle theme. Nothing was
-        // taken over, so there will be nothing to hand back.
-        this.musicOn = music.playBattleTheme();
-    }
-
-    /** Hands the player back to whatever the student was listening to before. */
-    stopBattleMusic() {
-        if (!this.musicOn) return;
-        this.musicOn = false;
-        const music = this.ui && this.ui.music;
-        if (music && typeof music.endBattleTheme === 'function') music.endBattleTheme();
-    }
-
     onOpponentLeft() {
-        this.stopBattleMusic();
-        this.stopPolling();
-        if (!this.modal) return;
+        const code = this.code;
+        this.endBattle();
+        if (!this.modal || !code) return;
         this.modal.body.innerHTML = `<div class="pvp-notice">
             <p class="pvp-8bit">BATTLE ENDED</p>
             <p class="pvp-sub">The other trainer left.</p>
             <button class="pvp-btn pvp-exit-btn">BACK</button>
         </div>`;
-        this.modal.body.querySelector('.pvp-exit-btn').addEventListener('click', () => this.leave());
+        this.modal.body.querySelector('.pvp-exit-btn').addEventListener('click', () => this.renderLobby());
+    }
+
+    /** Stops everything a battle runs. The host also closes its document. */
+    endBattle() {
+        this.stopPolling();
+        if (this.scene) this.scene.destroy();
+        if (this.cpu) this.cpu.destroy();
+        if (this.code && this.role === 'host') {
+            this.engine.pvpClose(this.code).catch(() => { /* best effort */ });
+        }
+        this.scene = null;
+        this.cpu = null;
+        this.code = null; this.role = null; this.local = null; this.remote = null;
+        this.pendingAction = null;
+        this.commandKey = null;
+        this.resultShown = false;
+        this.animating = false;
+        this.lastTurnRendered = -1;
+    }
+
+    backToLobby() {
+        this.endBattle();
+        if (this.modal) this.renderLobby();
     }
 
     async leave() {
-        this.stopBattleMusic();
-        this.stopPolling();
+        this.endBattle();
         clearInterval(this.clockTimer);
         this.clockTimer = null;
-        if (this.code && this.role === 'host') {
-            try { await this.engine.pvpClose(this.code); } catch { /* best effort */ }
-        }
-        this.code = null; this.role = null; this.local = null; this.remote = null;
         if (this.modal) this.ui.closeModal(this.modal.overlay);
         this.modal = null;
     }
