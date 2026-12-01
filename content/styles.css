@@ -2347,13 +2347,14 @@
    two arrows, two people. */
 @container flickemon (max-width: 660px) {
     .trade-header-btn .pvp-header-label,
-    .friends-header-btn .pvp-header-label { display: none; }
+    .friends-header-btn .pvp-header-label,
+    .board-header-btn .pvp-header-label { display: none; }
 }
 
 /* Then PVP, whose crossed swords are just as readable. */
 @container flickemon (max-width: 560px) {
     .pvp-header-label { display: none; }
-    .pvp-header-btn, .trade-header-btn, .friends-header-btn { padding: 5px 8px; }
+    .pvp-header-btn, .trade-header-btn, .friends-header-btn, .board-header-btn { padding: 5px 8px; }
 }
 
 /* The money keeps its number to the end — a bag icon alone does not say ₱145. */
@@ -3231,6 +3232,87 @@
     margin-bottom: 0.75rem;
 }
 .friends-join.in { border-style: solid; border-color: var(--flick-friends); }
+
+/* ───────────────────────────── Leaderboard ─────────────────────────────
+   Its own screen and its own gold button, so "the board" is something a
+   student can find rather than a tab inside Friends. */
+.board-header-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 10px;
+    border: 1.5px solid var(--flick-gold);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--flick-gold) 12%, transparent);
+    color: var(--flick-gold);
+    font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.board-header-btn:hover { background: var(--flick-gold); color: var(--flick-on-primary); }
+.board-header-btn svg { flex-shrink: 0; display: block; }
+
+.board {
+    font-family: "Courier New", monospace;
+    color: var(--flick-text);
+    display: flex; flex-direction: column; gap: 0.9rem;
+}
+.board .pvp-8bit, .board .pvp-sub { margin: 0; }
+.board-offer { align-items: center; text-align: center; }
+.board-hero { display: flex; align-items: center; gap: 12px; }
+.board-trophy { margin: 0; font-size: 2.2rem; line-height: 1; }
+
+.board-steps {
+    display: flex; flex-direction: column; gap: 6px;
+    width: 100%; box-sizing: border-box;
+    margin: 0; padding: 0; list-style: none; counter-reset: board-step;
+    text-align: left;
+}
+.board-steps li {
+    counter-increment: board-step;
+    display: flex; align-items: baseline; gap: 8px;
+    font-size: 0.78rem; line-height: 1.4;
+}
+.board-steps li::before {
+    content: counter(board-step);
+    flex: 0 0 18px;
+    height: 18px; line-height: 18px; text-align: center;
+    background: var(--flick-gold); color: var(--flick-on-primary);
+    font-weight: 800; font-size: 0.7rem;
+}
+
+.board-join {
+    display: flex; flex-direction: column; gap: 6px;
+    width: 100%; box-sizing: border-box;
+    padding: 12px;
+    border: 2px solid var(--flick-gold);
+    background: color-mix(in srgb, var(--flick-gold) 8%, var(--flick-card-bg));
+    text-align: left;
+}
+.board-name-label { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.04em; }
+.board-name-input {
+    padding: 8px 10px;
+    font-family: "Courier New", monospace; font-size: 1rem; font-weight: 800;
+    border: 3px solid var(--flick-text); border-radius: 0;
+    background: var(--flick-card-bg); color: var(--flick-text);
+}
+.board-shared { opacity: 0.85; }
+.board-join .pvp-error { margin-top: 0; }
+.board-join-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+
+.board-standing {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+    padding: 12px;
+    border: 2px solid var(--flick-gold);
+}
+.board-where { margin: 0; font-weight: 800; }
+.pvp-btn.small { padding: 6px 10px; font-size: 0.7rem; box-shadow: 2px 2px 0 var(--flick-shadow-strong); }
+
+.board-list-head { display: flex; align-items: center; justify-content: space-between; }
+.board-list-head .friends-heading { margin: 0; }
+.board-rank .podium .friends-rank-n { font-weight: 800; }
+.board-rank .podium.p1 .friends-rank-n { color: var(--flick-gold); }
+.board-rank .podium.p2 .friends-rank-n { color: var(--flick-text-muted); }
+.board-rank .podium.p3 .friends-rank-n { color: color-mix(in srgb, var(--flick-gold) 55%, var(--flick-danger)); }
+.board-empty { text-align: center; }
 
 .friends-name-box, .friends-add-box {
     border: 2px solid var(--flick-border);
@@ -5350,13 +5432,15 @@ body.pokemon-theme ::-webkit-scrollbar-thumb:hover {
     color: var(--pkmn-white);
 }
 .flickemon-card.pokemon-theme .trade-header-btn,
-.flickemon-card.pokemon-theme .friends-header-btn {
+.flickemon-card.pokemon-theme .friends-header-btn,
+.flickemon-card.pokemon-theme .board-header-btn {
     border-color: var(--pkmn-border-light);
     background: var(--pkmn-fill-mid);
     color: var(--pkmn-white);
 }
 .flickemon-card.pokemon-theme .trade-header-btn:hover,
-.flickemon-card.pokemon-theme .friends-header-btn:hover {
+.flickemon-card.pokemon-theme .friends-header-btn:hover,
+.flickemon-card.pokemon-theme .board-header-btn:hover {
     background: var(--pkmn-hover-strong);
     color: var(--pkmn-white);
 }

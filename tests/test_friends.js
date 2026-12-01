@@ -370,8 +370,8 @@ async function board() {
             /visibilitychange[\s\S]{0,200}?stopPolling/.test(panel));
         check('and when the modal closes', /leave\(\)[\s\S]{0,120}?stopPolling/.test(panel));
         check('it backs off the longer it sits open', /FRIENDS_BACKOFF/.test(panel));
-        check('the board is only read on its own tab',
-            /tab === 'global'[\s\S]{0,200}?friendBoardRead/.test(panel));
+        // The board is its own screen; tests/test_leaderboard.js reads it.
+        check('opening Friends never reads the board', !/friendBoardRead/.test(panel));
 
         // A private friend is a choice, not a zero.
         check('someone sharing nothing is not ranked last',

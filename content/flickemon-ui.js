@@ -292,6 +292,7 @@ class FlickemonUI {
         // people rather than about Pokémon.
         const friendsSvg = `<svg viewBox="0 0 512 512" width="15" height="15" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="196" cy="152" r="60"/><path d="M100 400c0-53 43-96 96-96s96 43 96 96"/><circle cx="356" cy="176" r="48"/><path d="M300 400h112c0-45 -30-80 -70-88"/></svg>`;
         const shopSvg = `<svg viewBox="0 0 512 512" width="15" height="15" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M96 176h320l-28 240a32 32 0 0 1-32 28H156a32 32 0 0 1-32-28z"/><path d="M176 176v-32a80 80 0 0 1 160 0v32"/></svg>`;
+        const trophySvg = `<svg viewBox="0 0 512 512" width="15" height="15" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M176 448h160M256 360v88M152 64h208v120a104 104 0 0 1-208 0z"/><path d="M152 104H88v32a64 64 0 0 0 64 64M360 104h64v32a64 64 0 0 1-64 64"/></svg>`;
         const swordsSvg = `<svg viewBox="0 0 512 512" width="15" height="15" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M424 64l-56 0-208 208 56 56L424 120zM88 64l56 0 208 208-56 56L88 120z"/><path d="M136 400l40 40M376 400l-40 40"/></svg>`;
         // Solid, like the other four. An outlined glyph sitting among filled
         // ones reads as a different weight, not a different icon.
@@ -403,7 +404,8 @@ class FlickemonUI {
                     </div>
                     <button class="pvp-header-btn" title="Battle another trainer">${swordsSvg}<span class="pvp-header-label">PVP</span></button>
                     <button class="trade-header-btn" title="Trade with another trainer">${tradeSvg}<span class="pvp-header-label">Trade</span></button>
-                    <button class="friends-header-btn" title="Friends and the global board">${friendsSvg}<span class="pvp-header-label">Friends</span></button>
+                    <button class="friends-header-btn" title="Friends — see who is studying today">${friendsSvg}<span class="pvp-header-label">Friends</span></button>
+                    <button class="board-header-btn" title="Leaderboard — today's top students by EXP">${trophySvg}<span class="pvp-header-label">Leaderboard</span></button>
                     <button class="shop-header-btn" title="Poké Mart — spend what you have earned">${shopSvg}<span class="shop-header-label">${this.config.formatMoney(money)}</span></button>
                     <button class="icon-btn menu-trigger-btn" title="Options">${ellipsisSvg}</button>
                     <button class="icon-btn widget-collapse-btn" title="Toggle Collapse">${chevronUpSvg}</button>
@@ -543,6 +545,11 @@ class FlickemonUI {
             this.openFriends();
         });
 
+        card.querySelector('.board-header-btn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.leaderboardScreen()?.open();
+        });
+
         card.querySelector('.trade-header-btn')?.addEventListener('click', (e) => {
             e.stopPropagation();
             this.openTrade();
@@ -661,6 +668,12 @@ class FlickemonUI {
         if (!window.FlickemonFriends) return;
         if (!this.friends) this.friends = new window.FlickemonFriends(this.engine, this);
         this.friends.open();
+    }
+
+    leaderboardScreen() {
+        if (!window.FlickemonLeaderboard) return null;
+        if (!this.leaderboard) this.leaderboard = new window.FlickemonLeaderboard(this.engine, this);
+        return this.leaderboard;
     }
 
     openShop() {
@@ -1103,6 +1116,9 @@ class FlickemonUI {
             try {
                 await this.engine.chooseStarter(selected.id);
                 this.closeModal(modal.overlay);
+                // The one moment every new trainer passes through, so the
+                // board is offered here rather than left to be found.
+                this.leaderboardScreen()?.offer(selected.name).catch(() => {});
             } catch (err) {
                 // A failed save must not strand the trainer on a dead button.
                 console.error('[Flickémon] Could not set starter:', err);

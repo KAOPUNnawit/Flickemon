@@ -75,7 +75,7 @@ class FlickemonFriends {
         this.ui = ui;
         this.config = window.FlickemonConfig;
 
-        this.tab = 'today';          // today | global | add | privacy
+        this.tab = 'today';          // today | add | privacy
         this.pollTimer = null;
         this.polls = 0;
         // Counts every feed sweep this panel has paid for, automatic or not.
@@ -84,8 +84,6 @@ class FlickemonFriends {
         this.sweepPaused = false;
         this.friends = [];
         this.feeds = {};
-        this.board = null;
-        this.boardError = '';
         this.busy = false;
         this.notice = '';
 
@@ -117,7 +115,7 @@ class FlickemonFriends {
         if (!status || !status.signedIn) {
             this.ui.renderSignInNeeded(modal.body, {
                 title: 'SIGN IN FOR FRIENDS',
-                sub: 'Friends and the leaderboard need an account so people can find each other.',
+                sub: 'Friends need an account so people can find each other.',
                 onSignedIn: async () => { await this.leave(); await this.open(); },
             });
             return;
@@ -143,42 +141,31 @@ class FlickemonFriends {
     /**
      * Pulls whatever the current tab actually shows.
      *
-     * Deliberately tab-aware: opening Friends should not also cost a
-     * leaderboard query, and sitting on the board should not re-read every
-     * friend's feed. Reads are the metered resource here.
+     * Deliberately tab-aware: sitting on ADD or PRIVACY should not re-read
+     * every friend's feed. Reads are the metered resource here. The global
+     * board is its own screen now (flickemon-leaderboard.js).
      */
     async refresh({ fresh = false } = {}) {
         if (!this.modal) return;
 
         try {
-            if (this.tab === 'today' || this.tab === 'add' || this.tab === 'privacy') {
-                const res = await this.engine.loadFriends({ fresh });
-                this.friends = (res && res.friendships) || [];
-                if (this.tab === 'today') {
-                    const uids = this.friends.filter(f => f.accepted).map(f => f.uid);
-                    if (!uids.length) {
-                        this.feeds = {};
-                    } else if (this.canSweep(fresh)) {
-                        this.sweeps++;
-                        this.lastSweepAt = Date.now();
-                        // A manual refresh bypasses the worker's feed cache;
-                        // an automatic one is happy to be served from it.
-                        const feeds = await this.engine.friendFeeds(uids, { fresh });
-                        this.feeds = (feeds && feeds.feeds) || {};
-                    }
+            const res = await this.engine.loadFriends({ fresh });
+            this.friends = (res && res.friendships) || [];
+            if (this.tab === 'today') {
+                const uids = this.friends.filter(f => f.accepted).map(f => f.uid);
+                if (!uids.length) {
+                    this.feeds = {};
+                } else if (this.canSweep(fresh)) {
+                    this.sweeps++;
+                    this.lastSweepAt = Date.now();
+                    // A manual refresh bypasses the worker's feed cache;
+                    // an automatic one is happy to be served from it.
+                    const feeds = await this.engine.friendFeeds(uids, { fresh });
+                    this.feeds = (feeds && feeds.feeds) || {};
                 }
-            } else if (this.tab === 'global') {
-                this.boardError = '';
-                // Our own row first, if it is due: a board that leaves out the
-                // person looking at it reads as broken. Usually skipped by its
-                // own floor and fingerprint, and then costs nothing.
-                await this.engine.publishBoardRow().catch(() => {});
-                const res = await this.engine.friendBoardRead(this.engine.today());
-                if (res && res.ok) this.board = res.board || [];
-                else this.boardError = (res && res.error) || 'Could not load the board.';
             }
-        } catch (e) {
-            if (this.tab === 'global') this.boardError = e.message;
+        } catch {
+            // Drawn from whatever is already here; the next refresh tries again.
         }
 
         // Publishing rides the refresh rather than a timer of its own: the
@@ -233,7 +220,6 @@ class FlickemonFriends {
         if (!this.modal) return;
         const tabs = [
             ['today', 'TODAY'],
-            ['global', 'GLOBAL'],
             ['add', 'ADD'],
             ['privacy', 'PRIVACY'],
         ];
@@ -257,7 +243,6 @@ class FlickemonFriends {
 
     renderTab() {
         if (this.tab === 'today') return this.renderToday();
-        if (this.tab === 'global') return this.renderGlobal();
         if (this.tab === 'add') return this.renderAdd();
         return this.renderPrivacy();
     }
@@ -365,55 +350,6 @@ class FlickemonFriends {
                         <span class="friends-mon-lv">Lv${mon.level}</span>
                     </span>` : ''}
             </li>`;
-    }
-
-    // ── Global ──
-
-    renderGlobal() {
-        const joined = this.engine.isOnLeaderboard();
-        const label = this.config.leaderboardLabel(this.engine.getUsername(), this.myEmail);
-
-        const join = `
-            <div class="friends-join ${joined ? 'in' : ''}">
-                ${joined ? `
-                    <p class="pvp-sub">You are on the board as <b>${fesc(label)}</b>.
-                    Every signed-in student can see that name, today's EXP and your streak —
-                    nothing else.</p>
-                    <button class="pvp-btn ghost friends-leave-board">LEAVE THE BOARD</button>
-                ` : `
-                    <p class="pvp-sub">You are not on the board. Joining publishes
-                    <b>${fesc(label)}</b>, today's EXP and your streak to every signed-in
-                    student. Nothing else, and you can leave at any time.</p>
-                    ${this.engine.getUsername() ? '' : `<p class="pvp-sub small">Set a
-                        username under ADD and you will appear by that name instead.</p>`}
-                    <button class="pvp-btn friends-join-board">JOIN THE BOARD</button>
-                `}
-            </div>`;
-
-        if (this.boardError) {
-            return `${join}<p class="friends-error">${fesc(this.boardError)}</p>`;
-        }
-        if (!this.board) return `${join}<p class="pvp-sub">Loading…</p>`;
-        if (this.board.length === 0) {
-            return `${join}<p class="pvp-sub">Nobody has posted a score today yet.</p>`;
-        }
-
-        const myRow = this.board.findIndex(r => r.uid === this.myUid);
-        return `
-            ${join}
-            <p class="friends-heading">GLOBAL · TODAY</p>
-            <ol class="friends-rank">
-                ${this.board.map((r, i) => `
-                    <li class="friends-row ${r.uid === this.myUid ? 'me' : ''}">
-                        <span class="friends-rank-n">${i + 1}</span>
-                        <span class="friends-name">${fesc(r.label || '—')}</span>
-                        <span class="friends-exp">${num(r.todayExp)} EXP</span>
-                        ${r.levels ? `<span class="friends-lv">▲${r.levels}</span>` : ''}
-                        ${r.streak ? `<span class="friends-streak">🔥${r.streak}</span>` : ''}
-                    </li>`).join('')}
-            </ol>
-            ${joined && myRow < 0 ? `<p class="friends-foot">You are on the board but
-                outside today's top ${this.board.length}. Keep going.</p>` : ''}`;
     }
 
     // ── Add ──
@@ -627,16 +563,6 @@ class FlickemonFriends {
             });
         });
 
-        // ── The board ──
-        body.querySelector('.friends-join-board')?.addEventListener('click', async () => {
-            await this.guard(() => this.engine.setOnLeaderboard(true, this.myEmail));
-            this.refresh();
-        });
-        body.querySelector('.friends-leave-board')?.addEventListener('click', async () => {
-            await this.guard(() => this.engine.setOnLeaderboard(false, this.myEmail));
-            this.board = null;
-            this.refresh();
-        });
     }
 
     /**
