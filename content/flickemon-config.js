@@ -75,22 +75,23 @@ function getBackSpriteUrl(pokemonId, shiny = false) {
 // Purely cosmetic, as in the games: a shiny has identical stats and is worth
 // no extra EXP. What it is worth is that it's rare and it's yours.
 //
-// The games use 1/4096 (1/8192 before Gen 6). At roughly one encounter per
-// 2.5 minutes of lecture that would be one shiny per ~170 hours of watching —
-// past the point where any student would ever see one, which makes the whole
-// feature invisible. 1/512 puts one at around 21 hours, so it lands inside a
-// full three-stage evolution (~50h in capture mode) and stays a genuine event.
-// Change this one number for a stricter rate.
-const SHINY_CHANCE = 1 / 512;
+// Rates here are set in hours of lectures, the way a student experiences
+// them, and turned into a chance per encounter. One wild Pokémon is beaten
+// every BALANCE_REFERENCE.battleMinutes (2.5), so an hour meets 24; a test
+// keeps the two in step.
+const ENCOUNTERS_PER_HOUR = 24;
+
+// One shiny per SHINY_HOURS of lectures with no boosts: 1 encounter in 1,200.
+// The games use 1/4096, about 170 hours here, which nobody would ever see.
+// This was 1/512 (about 21 hours) until shinies stopped feeling rare.
+const SHINY_HOURS = 50;
+const SHINY_CHANCE = 1 / (SHINY_HOURS * ENCOUNTERS_PER_HOUR);
 
 // The ceiling once every multiplier has been applied.
 //
 // Shiny rate is multiplied by a PVP Shiny Charm (x10) and again by a permanent
-// Shiny boost from the shop (up to x5). Unclamped that is x50, which turns
-// 1/512 into roughly 1/10 — at 24 encounters an hour, two or three shinies
-// every hour. A shiny that common is not an event any more, and the whole
-// reason SHINY_CHANCE is 1/512 rather than the games' 1/4096 was to make it a
-// rare thing a student actually sees, not a common one.
+// Shiny boost from the shop (up to x5). The Charm alone makes it one per 5
+// hours; unclamped, both together would be one an hour or more.
 //
 // 1/32 is about one every 80 minutes with everything running, which stays
 // remarkable while still being a visible payoff for two expensive boosts.
@@ -99,16 +100,16 @@ const MAX_SHINY_CHANCE = 1 / 32;
 
 // ─────────────────────── Legendary encounters ───────────────────────
 //
-// Only once the partner reaches LEGENDARY_MIN_LEVEL. This was 1/100, and with a
-// Legendary Radar (then x10) and a maxed shop boost (x5) the roll was capped at
-// one encounter in two. Battling the CPU made a radar easy to keep running,
-// and legendaries stopped being rare.
+// Only once the partner reaches LEGENDARY_MIN_LEVEL, and then one per
+// LEGENDARY_HOURS of lectures with no boosts: 1 encounter in 2,400. It was
+// 1/100 (about 4 hours), with a x10 Legendary Radar and a cap of one
+// encounter in two, and battling the CPU made a radar easy to keep running.
 //
-// At about 24 encounters an hour, 1/400 is one legendary encounter per ~17
-// hours of lectures, before the catch roll. A Legendary Radar makes it 1/100
-// (~4 hours). Every boost at once reaches the cap, 1/50 (~2 hours) -- the same
-// share of the wild a fully evolved Pokémon gets.
-const LEGENDARY_CHANCE = 1 / 400;
+// A Legendary Radar (x4) makes it one per 25 hours, a maxed shop boost (x5)
+// one per 20, and both together one per 5. MAX_LEGENDARY_CHANCE is only a
+// ceiling, in case those multipliers ever grow.
+const LEGENDARY_HOURS = 100;
+const LEGENDARY_CHANCE = 1 / (LEGENDARY_HOURS * ENCOUNTERS_PER_HOUR);
 const MAX_LEGENDARY_CHANCE = 1 / 50;
 const LEGENDARY_MIN_LEVEL = 40;
 
@@ -188,11 +189,10 @@ const REWARDS = {
 };
 
 const REWARD_EXP_MULTIPLIER = 2;
-// Base rates are 1/400 for a legendary (Lv40+) and 1/512 for a shiny. At
-// roughly 24 encounters an hour these turn "probably not today" into "likely
-// within a few hours", which is what makes the reward worth going back to the
-// lecture for. The legendary one was x10 until legendaries became too easy to
-// find; see LEGENDARY_CHANCE.
+// Base rates are one legendary per 100 hours (Lv40+) and one shiny per 50.
+// A reward cuts those to 25 and 5 hours, which is what makes it worth going
+// back to the lecture for. The legendary one was x10 until legendaries became
+// too easy to find; see LEGENDARY_CHANCE.
 const REWARD_LEGENDARY_MULTIPLIER = 4;
 const REWARD_SHINY_MULTIPLIER = 10;
 
@@ -3081,7 +3081,10 @@ window.FlickemonConfig = {
     getSpriteUrl,
     getBackSpriteUrl,
     getAssetUrl,
+    ENCOUNTERS_PER_HOUR,
+    SHINY_HOURS,
     SHINY_CHANCE,
+    LEGENDARY_HOURS,
     LEGENDARY_CHANCE,
     MAX_LEGENDARY_CHANCE,
     LEGENDARY_MIN_LEVEL,

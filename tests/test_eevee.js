@@ -150,18 +150,23 @@ const eevee = (id, level = 15, extra = {}) =>
             Math.random = () => r;
             try { return e.rollWildPokemon().isLegendary === true; } finally { Math.random = real; }
         };
+        const hours = (chance) => 1 / (chance * cfg.ENCOUNTERS_PER_HOUR);
+        check('an hour of lectures meets as many wild Pokémon as the battle length says',
+            cfg.ENCOUNTERS_PER_HOUR === 60 / cfg.BALANCE_REFERENCE.battleMinutes);
         const base = cfg.LEGENDARY_CHANCE;
-        check('the base chance is 1 in 400', base === 1 / 400);
-        check('a roll under it is a legendary', roll(50, { r: base * 0.99 }));
+        check('one legendary per 100 hours of lectures', Math.abs(hours(base) - 100) < 1e-9, `${hours(base)}h`);
+        check('one shiny per 50 hours', Math.abs(hours(cfg.SHINY_CHANCE) - 50) < 1e-9, `${hours(cfg.SHINY_CHANCE)}h`);
+        check('a roll under the legendary chance is a legendary', roll(50, { r: base * 0.99 }));
         check('and one over it is not', !roll(50, { r: base * 1.01 }));
         check('never below the level it unlocks at', !roll(cfg.LEGENDARY_MIN_LEVEL - 1, { r: 0 }));
         const radar = base * cfg.REWARD_LEGENDARY_MULTIPLIER;
-        check('a Legendary Radar makes it 1 in 100', radar === 1 / 100
+        check('a Legendary Radar makes it one per 25 hours', Math.abs(hours(radar) - 25) < 1e-9
             && roll(50, { radar: true, r: radar * 0.99 }) && !roll(50, { radar: true, r: radar * 1.01 }));
-        const cap = cfg.MAX_LEGENDARY_CHANCE;
-        check('every boost at once stops at 1 in 50', cap === 1 / 50
-            && roll(50, { radar: true, shopTier: cfg.SHOP_MAX_BOOST_TIER, r: cap * 0.99 })
-            && !roll(50, { radar: true, shopTier: cfg.SHOP_MAX_BOOST_TIER, r: cap * 1.01 }));
+        const all = Math.min(cfg.MAX_LEGENDARY_CHANCE,
+            base * cfg.REWARD_LEGENDARY_MULTIPLIER * cfg.shopBoostMultiplier(cfg.REWARDS.LEGENDARY, cfg.SHOP_MAX_BOOST_TIER));
+        check('every boost at once is still one per 5 hours', Math.abs(hours(all) - 5) < 1e-9
+            && roll(50, { radar: true, shopTier: cfg.SHOP_MAX_BOOST_TIER, r: all * 0.99 })
+            && !roll(50, { radar: true, shopTier: cfg.SHOP_MAX_BOOST_TIER, r: all * 1.01 }), `${hours(all)}h`);
         check('the radar describes itself with the real number',
             cfg.REWARD_INFO[cfg.REWARDS.LEGENDARY].detail.includes(`${cfg.REWARD_LEGENDARY_MULTIPLIER}x`));
     }

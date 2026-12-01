@@ -2845,8 +2845,8 @@ class FlickemonUI {
 
                 ${section('Rare encounters', `
                     ${rows([
-                        ['Shiny', `${oneIn(c.SHINY_CHANCE)} encounters — different colours, identical stats.`],
-                        ['Legendary', `about 1 in ${Math.round(1 / c.LEGENDARY_CHANCE)}, and only once your partner reaches Lv.${c.LEGENDARY_MIN_LEVEL}.`],
+                        ['Shiny', `${oneIn(c.SHINY_CHANCE)} encounters, about one every ${c.SHINY_HOURS} hours of lectures — different colours, identical stats.`],
+                        ['Legendary', `about one every ${c.LEGENDARY_HOURS} hours of lectures, and only once your partner reaches Lv.${c.LEGENDARY_MIN_LEVEL}.`],
                     ])}
                     <p class="guide-note">Both are cosmetic. A shiny fights exactly like any other
                     of its species; the point is that it is rare and it is yours.</p>`)}

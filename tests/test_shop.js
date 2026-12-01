@@ -103,10 +103,13 @@ console.log('\n=== permanent boosts stack with the PVP ones ===');
         Math.min(cfg.MAX_SHINY_CHANCE,
                  cfg.SHINY_CHANCE * cfg.REWARD_SHINY_MULTIPLIER * e.shopShinyMultiplier())
         === cfg.MAX_SHINY_CHANCE);
-    check('legendary is clamped so a legendary stays rare',
-        Math.min(cfg.MAX_LEGENDARY_CHANCE,
-                 cfg.LEGENDARY_CHANCE * cfg.REWARD_LEGENDARY_MULTIPLIER * e.shopLegendaryMultiplier())
-        === cfg.MAX_LEGENDARY_CHANCE);
+    // Every legendary boost at once still means hours of lectures per
+    // legendary, not minutes.
+    const maxedLegendary = Math.min(cfg.MAX_LEGENDARY_CHANCE,
+        cfg.LEGENDARY_CHANCE * cfg.REWARD_LEGENDARY_MULTIPLIER * e.shopLegendaryMultiplier());
+    check('legendary stays rare with every boost: one per 5 hours or more',
+        1 / (maxedLegendary * cfg.ENCOUNTERS_PER_HOUR) >= 5,
+        `${(1 / (maxedLegendary * cfg.ENCOUNTERS_PER_HOUR)).toFixed(1)}h`);
     check('a tier beyond the last is refused', cfg.nextBoostTier(cfg.SHOP_MAX_BOOST_TIER) === null);
 }
 
