@@ -3,7 +3,7 @@ const ROOT = require('path').join(__dirname, '..') + '/';
 global.window={addEventListener(){}};
 require(ROOT + 'content/flickemon-config.js');
 require(ROOT + 'content/flickemon-battle.js');
-global.chrome={storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}},onChanged:{addListener:()=>{}}},runtime:{sendMessage:async()=>null}};
+global.chrome={storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}},onChanged:{addListener:()=>{}}},runtime:{id:'test-extension',sendMessage:async()=>null}};
 global.document={visibilityState:'visible',addEventListener:()=>{}};
 global.setTimeout=f=>{f();return 0;};global.clearTimeout=()=>{};global.setInterval=()=>0;
 require(ROOT + 'content/flickemon-engine.js');
@@ -1177,15 +1177,6 @@ const setDebt=(n)=>{ e.gameState.expDebtLedger={test:{owed:n,paid:0}}; e.gameSta
     // the admin unlock. Found by clicking the real Settings panel in a browser.
     const realSend = e.sendToWorker;
 
-    // Sign-in now refuses unless it can see which account Flick is logged in as
-    // (the shared-library-PC guard in flickemon-flick-identity.js). These cases
-    // are about what switching does to the SAVE, so Flick is stubbed as the
-    // account being switched to; test_flick_identity.js covers the guard itself.
-    global.window.FlickemonFlickIdentity = {
-        currentFlickIdentity: () => ({ email: 'a@docchula.com', source: 'test' }),
-        sameAccount: (x, y) => String(x).toLowerCase() === String(y).toLowerCase(),
-    };
-
     const seed = () => {
         e.gameState = e.createEmptyState();
         e.gameState.hasStarted = true;
@@ -1220,26 +1211,15 @@ const setDebt=(n)=>{ e.gameState.expDebtLedger={test:{owed:n,paid:0}}; e.gameSta
     check('signing back in as the same student keeps the party',
         e.gameState.party.length === 1, String(e.gameState.party.length));
 
-    // 3. A DIFFERENT student must not inherit the party. This is the shared-lab
-    //    guard the eager wipe was reaching for; it still holds, it just runs
-    //    after the sign-in succeeds instead of before it is attempted.
+    // 3. A DIFFERENT account must not inherit the party. This is the guard the
+    //    eager wipe was reaching for; it still holds, it just runs after the
+    //    sign-in succeeds instead of before it is attempted.
     seed();
     e.sendToWorker = worker({ ok: true, uid: 'uid-bob', email: 'b@docchula.com' });
     await e.switchAccount();
     check('a different student does NOT inherit the previous party',
         e.gameState.party.length === 0, JSON.stringify(e.gameState.party.map(p => p.instanceId)));
     check('and a snapshot of the discarded save was kept', !!e.peekBackup());
-
-    // 4. And the guard itself still bites here: with Flick unreadable, switching
-    //    is refused rather than quietly signing in as whoever Chrome offers.
-    seed();
-    global.window.FlickemonFlickIdentity = { currentFlickIdentity: () => null };
-    e.sendToWorker = worker({ ok: true, uid: 'uid-bob', email: 'b@docchula.com' });
-    threw = false;
-    try { await e.switchAccount(); } catch { threw = true; }
-    check('switching is blocked when Flick\'s account cannot be read', threw);
-    check('and the party is left alone by the refusal', e.gameState.party.length === 1);
-    delete global.window.FlickemonFlickIdentity;
 
     e.sendToWorker = realSend;
 }

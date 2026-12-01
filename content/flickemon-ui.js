@@ -759,6 +759,63 @@ class FlickemonUI {
     // ────────────────────────── Sign-In Gate ──────────────────────────
 
     /**
+     * What a menu that needs an account shows to someone who is not signed in.
+     *
+     * "Continue without signing in" is always on offer, so every menu that
+     * needs an account has to be a way back in rather than a dead end. This
+     * signs in right there, then hands back through `onSignedIn` so the menu
+     * can open as it would have. A page the extension was reloaded under gets
+     * a reload instead, which is the only thing that will help it.
+     */
+    renderSignInNeeded(body, { title, sub, onSignedIn }) {
+        body.innerHTML = `<div class="pvp-notice signin-needed">
+            <p class="pvp-8bit">${title}</p>
+            <p class="pvp-sub">${sub}</p>
+            <button class="pvp-btn signin-needed-btn">SIGN IN WITH GOOGLE</button>
+            <p class="pvp-error signin-needed-error" role="alert"></p>
+            <p class="pvp-sub signin-needed-note">Your game on this device comes with you.
+                If the account already has a save, that save is the one you continue.</p>
+        </div>`;
+        const btn = body.querySelector('.signin-needed-btn');
+        const errEl = body.querySelector('.signin-needed-error');
+        let reloadInstead = false;
+        const say = (message) => {
+            errEl.textContent = message || '';
+            errEl.classList.toggle('visible', Boolean(message));
+        };
+        const offerReload = (message) => {
+            reloadInstead = true;
+            say(message);
+            btn.disabled = false;
+            btn.textContent = 'RELOAD PAGE';
+        };
+        if (!this.engine.extensionConnected()) offerReload(this.engine.reloadNeeded().message);
+
+        btn.addEventListener('click', async () => {
+            if (reloadInstead) {
+                location.reload();
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'SIGNING IN…';
+            say('');
+            try {
+                await this.engine.signIn();
+            } catch (e) {
+                if (e && e.code === 'reload-page') {
+                    offerReload(e.message);
+                    return;
+                }
+                say((e && e.message) || 'Sign-in failed');
+                btn.disabled = false;
+                btn.textContent = 'TRY AGAIN';
+                return;
+            }
+            if (typeof onSignedIn === 'function') await onSignedIn();
+        });
+    }
+
+    /**
      * Entry point for "Start Game". Auth happens BEFORE starter selection on
      * purpose: if a student signs in on a second device after already picking
      * a starter locally, the monotonic cloud merge folds BOTH starters into
@@ -775,9 +832,7 @@ class FlickemonUI {
             return;
         }
 
-        // Google may sign the Flick account in without a window at all; only
-        // when it will not is the student asked.
-        if (!status.signedIn && !(status.reachable && await this.engine.trySilentSignIn())) {
+        if (!status.signedIn) {
             this.openSignInGateModal({ workerDown: !status.reachable });
             return;
         }
@@ -816,7 +871,6 @@ class FlickemonUI {
                     Your Pokémon, Pokédex and study time are saved to your account,
                     so your progress follows you to any device you study on.
                 </p>
-                <p class="signin-gate-account"></p>
                 <button class="signin-gate-btn">Sign in with Google</button>
                 <p class="signin-gate-error"></p>
                 <button class="signin-gate-switch">Use a different Google account</button>
@@ -841,21 +895,18 @@ class FlickemonUI {
             skipNote.classList.add('visible');
         };
 
-        // Say up front which account this has to be. On a computer with many
-        // Google accounts that is the whole difficulty, and Google's own page
-        // will not say it.
-        const accountEl = modal.body.querySelector('.signin-gate-account');
-        const reader = window.FlickemonFlickIdentity;
-        if (accountEl && reader && typeof reader.currentFlickIdentity === 'function') {
-            Promise.resolve(reader.currentFlickIdentity()).then(id => {
-                if (id && id.email) {
-                    accountEl.innerHTML = `Flick is signed in as <b>${esc(id.email)}</b>, so you will be signed in as that account.`;
-                } else if (id && id.signedOut) {
-                    accountEl.textContent = 'Sign in to Flick first, then sign in here with the same Google account.';
-                }
-                if (accountEl.textContent) accountEl.classList.add('visible');
-            }).catch(() => {});
-        }
+        // A page the extension was reloaded under cannot reach it again; only
+        // reloading the page can. The main button becomes that.
+        let reloadInstead = false;
+        const offerReload = (message) => {
+            reloadInstead = true;
+            errEl.textContent = message;
+            errEl.classList.add('visible');
+            btn.disabled = false;
+            btn.textContent = 'Reload page';
+            switchBtn.classList.remove('visible');
+            revealBypass();
+        };
 
         // Google's failure page names whichever account it silently reused, so
         // the student's first reading of any failure is "wrong account" — give
@@ -884,10 +935,14 @@ class FlickemonUI {
                 this.closeModal(modal.overlay);
                 if (!this.engine.hasStarted()) this.openStarterModal();
             } catch (e) {
-                errEl.textContent = e.message || 'Sign-in failed';
-                errEl.classList.add('visible');
                 control.disabled = false;
                 control.textContent = doneLabel || original;
+                if (e && e.code === 'reload-page') {
+                    offerReload(e.message);
+                    return;
+                }
+                errEl.textContent = (e && e.message) || 'Sign-in failed';
+                errEl.classList.add('visible');
                 btn.textContent = 'Try signing in again';
                 revealBypass();
                 await revealRecovery();
@@ -895,13 +950,21 @@ class FlickemonUI {
         };
 
         // Nothing to attempt if the worker never answered — offer the bypass now.
-        if (workerDown) {
+        if (!this.engine.extensionConnected()) {
+            offerReload(this.engine.reloadNeeded().message);
+        } else if (workerDown) {
             errEl.textContent = 'Could not reach the sync service.';
             errEl.classList.add('visible');
             revealBypass();
         }
 
-        btn.addEventListener('click', () => attempt(btn, 'Signing in…', null));
+        btn.addEventListener('click', () => {
+            if (reloadInstead) {
+                location.reload();
+                return;
+            }
+            attempt(btn, 'Signing in…', null);
+        });
 
         // prompt=consent as well as select_account: select_account alone still
         // lets Google skip straight past the chooser for an account that has
@@ -1264,13 +1327,11 @@ class FlickemonUI {
                 const maxTeam = this.config.MAX_TEAM_SIZE;
                 const sharePct = Math.round(this.config.TEAM_EXP_SHARE * 100);
 
-                // Favourites first, then by level. Sorting a copy: the stored
-                // party order is meaningful elsewhere.
-                const ordered = [...party].sort((a, b) => {
-                    const fa = this.engine.isFavourite(a.instanceId) ? 0 : 1;
-                    const fb = this.engine.isFavourite(b.instanceId) ? 0 : 1;
-                    return fa !== fb ? fa - fb : b.level - a.level;
-                });
+                // The partner first, then favourites, then by level. Sorting a
+                // copy: the stored party order is meaningful elsewhere.
+                const rank = pk => (pk.instanceId === active?.instanceId ? 0
+                    : this.engine.isFavourite(pk.instanceId) ? 1 : 2);
+                const ordered = [...party].sort((a, b) => rank(a) - rank(b) || b.level - a.level);
 
                 // Catching a species twice gives two separate Pokémon, and two
                 // rows reading "Pikachu Lv.5" would be indistinguishable. Number
@@ -1286,10 +1347,25 @@ class FlickemonUI {
                     ordinal.set(pk.instanceId, n);
                 });
 
+                // Partner, Team and Favourite are three different kinds of
+                // thing -- who fights, who trains alongside, and what sits at
+                // the top of this list -- and as three bare icons nobody could
+                // tell them apart. So each is named here, in its own colour,
+                // and the row buttons below carry the same name and colour.
                 content.innerHTML = `
-                    <div class="party-team-summary">
-                        <strong>Team ${team.length}/${maxTeam}</strong>
-                        <span>Team members earn ${sharePct}% of your partner's EXP</span>
+                    <div class="party-key">
+                        <div class="party-key-item role-partner">
+                            <span class="party-key-title"><span aria-hidden="true">⚔</span> Partner</span>
+                            <span class="party-key-text">Fights while you study and earns all the EXP. One at a time.</span>
+                        </div>
+                        <div class="party-key-item role-team">
+                            <span class="party-key-title"><span aria-hidden="true">✓</span> Team ${team.length}/${maxTeam}</span>
+                            <span class="party-key-text">Your partner and up to ${maxTeam - 1} more. The others earn ${sharePct}% of your partner's EXP.</span>
+                        </div>
+                        <div class="party-key-item role-fav">
+                            <span class="party-key-title"><span aria-hidden="true">★</span> Favourite</span>
+                            <span class="party-key-text">Pinned to the top of this list, under your partner. Changes nothing else.</span>
+                        </div>
                     </div>
                     <div class="party-list">
                         ${ordered.map(pk => {
@@ -1310,18 +1386,43 @@ class FlickemonUI {
                             // A nicknamed Pokémon still says what species it is.
                             const rowName = `<span class="nameable">${esc(this.nameOf(pk))}</span>`
                                 + (pk.nickname ? `<span class="party-row-species">${esc(sp.name)}</span>` : dupe);
+                            const who = esc(this.nameOf(pk));
+                            // A role button says what pressing it does, or, when
+                            // it is on, what this Pokémon already is.
+                            const role = (cls, on, icon, label, title, disabled = false) => `
+                                <button class="role-btn ${cls}${on ? ' on' : ''}" data-instance="${pk.instanceId}"
+                                        aria-pressed="${on}" ${disabled ? 'disabled' : ''} title="${title}">
+                                    <span class="role-icon" aria-hidden="true">${icon}</span>${label}</button>`;
+                            const partnerBtn = isActive
+                                ? role('partner-btn role-partner', true, '⚔', 'Partner',
+                                    `${who} is your partner: it fights while you study and earns all the EXP.`, true)
+                                : role('partner-btn role-partner', false, '⚔', 'Make partner',
+                                    `Make ${who} your partner. It will fight while you study and earn all the EXP.`);
+                            const teamBtn = isActive
+                                ? role('team-btn role-team', true, '✓', 'On team', 'Your partner is always on the team.', true)
+                                : onTeam
+                                    ? role('team-btn role-team', true, '✓', 'On team',
+                                        `Take ${who} off the team. It will stop earning EXP.`)
+                                    : full
+                                        ? role('team-btn role-team', false, '+', 'Team full',
+                                            `The team is full (${maxTeam}/${maxTeam}). Take someone off it first.`, true)
+                                        : role('team-btn role-team', false, '+', 'Add to team',
+                                            `Add ${who} to the team. It will earn ${sharePct}% of your partner's EXP.`);
+                            const favBtn = fav
+                                ? role('fav-btn role-fav', true, '★', 'Favourite', `Unpin ${who} from the top of this list.`)
+                                : role('fav-btn role-fav', false, '☆', 'Favourite', `Pin ${who} to the top of this list.`);
                             return `
                                 <div class="party-row ${isActive ? 'is-active' : ''} ${onTeam ? 'on-team' : ''}"
                                      data-instance="${pk.instanceId}">
                                     <img src="${this.config.getSpriteUrl(this.engine.spriteIdFor(pk), pk.shiny)}" alt="${esc(this.nameOf(pk))}" class="party-row-sprite${pk.shiny ? ' is-shiny' : ''}${megaOn ? ' is-mega' : ''}"/>
+                                    <div class="party-row-main">
+                                    <div class="party-row-top">
                                     <div class="party-row-info">
                                         <span class="party-row-name">
                                             ${rowName}
                                             ${sp.isCustom ? `<span class="badge badge-custom" title="${this.config.CUSTOM_LABEL}">${this.config.CUSTOM_LABEL}</span>` : ''}
                                             ${sp.isLegendary ? '<span class="badge badge-legendary" title="Legendary">★</span>' : ''}
                                             ${pk.shiny ? '<span class="badge badge-shiny" title="Shiny">✦</span>' : ''}
-                                            ${isActive ? '<span class="badge badge-active">ACTIVE</span>' : ''}
-                                            ${onTeam && !isActive ? '<span class="badge badge-team">TEAM</span>' : ''}
                                             ${megaOn ? `<span class="badge badge-mega" title="${megaOn.name} — deals 1.3x damage">MEGA</span>` : ''}
                                         </span>
                                         <span class="party-row-level">Lv. ${pk.level}${
@@ -1334,21 +1435,6 @@ class FlickemonUI {
                                         <button class="row-btn rename-btn party-rename-btn"
                                                 data-instance="${pk.instanceId}"
                                                 title="Give ${esc(this.nameOf(pk))} a nickname" aria-label="Rename">${pencilSvg}</button>
-                                        <button class="row-btn partner-btn ${isActive ? 'on' : ''}"
-                                                data-instance="${pk.instanceId}"
-                                                ${isActive ? 'disabled' : ''}
-                                                title="${isActive ? 'This is your active partner' : `Make ${sp.name} your partner`}">⚔</button>
-                                        <button class="row-btn fav-btn ${fav ? 'on' : ''}"
-                                                data-instance="${pk.instanceId}"
-                                                title="${fav ? 'Remove from favourites' : 'Mark as favourite'}">${fav ? '★' : '☆'}</button>
-                                        <button class="row-btn team-btn ${onTeam ? 'on' : ''}"
-                                                data-instance="${pk.instanceId}"
-                                                ${isActive ? 'disabled' : ''}
-                                                title="${isActive ? 'Your partner is always on the team'
-                                                        : onTeam ? 'Remove from team'
-                                                        : full ? `Team is full (${maxTeam})` : 'Add to team'}">
-                                            ${onTeam ? '✓' : '+'}
-                                        </button>
                                         ${megaReady.length || megaDormant.length ? `
                                         <button class="row-btn mega-btn ${megaOn ? 'on' : ''}"
                                                 data-instance="${pk.instanceId}"
@@ -1361,22 +1447,18 @@ class FlickemonUI {
                                                         : `Mega Evolve into ${megaReady[0].name}`)
                                                     : `${megaDormant[0].stone} is held but unusable until ${sp.name} ${this.megaUnlockHint(pk)}`}">◆</button>` : ''}
                                     </div>
+                                    </div>
+                                    <div class="party-row-roles">${partnerBtn}${teamBtn}${favBtn}</div>
+                                    </div>
                                 </div>
                             `;
                         }).join('')}
                     </div>
                 `;
 
-                // Row click sets the active partner.
-                content.querySelectorAll('.party-row').forEach(row => {
-                    row.addEventListener('click', async () => {
-                        if (row.classList.contains('is-active')) return;
-                        await this.engine.switchActivePokemon(row.getAttribute('data-instance'));
-                        renderTab('party');
-                    });
-                });
-
-                // Buttons must not also trigger the row's set-active handler.
+                // Only "Make partner" changes the partner. A click anywhere on a
+                // row used to, so a tap that missed a small button swapped who
+                // earned the EXP without a word.
                 content.querySelectorAll('.fav-btn').forEach(btn => {
                     btn.addEventListener('click', async (e) => {
                         e.stopPropagation();
@@ -1392,9 +1474,7 @@ class FlickemonUI {
                         renderTab('party');
                     });
                 });
-                // Cycles owned forms and then back to normal. The row's own
-                // click handler sets the active partner, so stopping the event
-                // here is mandatory rather than tidy.
+                // Cycles owned forms and then back to normal.
                 content.querySelectorAll('.mega-btn').forEach(btn => {
                     btn.addEventListener('click', async (e) => {
                         e.stopPropagation();
@@ -1796,8 +1876,26 @@ class FlickemonUI {
         const switchBtn = modal.body.querySelector('.sync-switch-btn');
         const forceSyncBtn = modal.body.querySelector('.force-sync-btn');
 
+        // Set when this page has been cut off from a reloaded extension: the
+        // sign-in button then reloads the page instead.
+        let reloadInstead = false;
         const renderSyncStatus = async () => {
             const status = await this.engine.getSyncStatus();
+
+            if (!status.reachable) {
+                // Not "not configured": the worker simply did not answer.
+                reloadInstead = !this.engine.extensionConnected();
+                statusLine.textContent = reloadInstead
+                    ? 'Flickémon was updated after this page opened — reload the page to sign in or sync'
+                    : 'Could not reach the sync service — try again in a moment';
+                signInBtn.textContent = reloadInstead ? 'Reload page' : 'Sign in with Google';
+                signInBtn.style.display = 'block';
+                signOutBtn.style.display = 'none';
+                switchBtn.style.display = 'none';
+                forceSyncBtn.style.display = 'none';
+                return;
+            }
+            reloadInstead = false;
 
             if (!status.configured) {
                 statusLine.textContent = 'Not configured — see SETUP-SYNC.md';
@@ -1827,11 +1925,22 @@ class FlickemonUI {
         };
 
         signInBtn?.addEventListener('click', async () => {
+            if (reloadInstead) {
+                location.reload();
+                return;
+            }
             signInBtn.disabled = true;
             signInBtn.textContent = 'Signing in…';
             try {
                 await this.engine.signIn();
             } catch (err) {
+                if (err && err.code === 'reload-page') {
+                    statusLine.textContent = err.message;
+                    reloadInstead = true;
+                    signInBtn.disabled = false;
+                    signInBtn.textContent = 'Reload page';
+                    return;
+                }
                 alert(`Sign-in failed: ${err.message}`);
                 // renderSyncStatus() below hides this again while signed out, so
                 // reveal it after: a failed sign-in is precisely when reaching a
@@ -1841,8 +1950,10 @@ class FlickemonUI {
                 switchBtn.style.display = 'block';
                 return;
             } finally {
-                signInBtn.disabled = false;
-                signInBtn.textContent = 'Sign in with Google';
+                if (!reloadInstead) {
+                    signInBtn.disabled = false;
+                    signInBtn.textContent = 'Sign in with Google';
+                }
             }
             renderSyncStatus();
         });
@@ -1862,7 +1973,7 @@ class FlickemonUI {
         });
 
         signOutBtn?.addEventListener('click', async () => {
-            await this.engine.signOut({ byHand: true });
+            await this.engine.signOut();
             renderSyncStatus();
         });
 
@@ -2281,8 +2392,12 @@ class FlickemonUI {
         const away = result.awayMinutes || 0;
         const returning = away >= 20 || Boolean(result.isLogin);
 
-        // For returns or logins with credited progress, celebrate with the Welcome Back modal
-        if (returning && !capped && typeof document !== 'undefined' && document.body) {
+        // For returns or logins with credited progress, celebrate with the Welcome Back modal.
+        // Not over a lecture that is playing: credit can land a minute or two
+        // after the page opens (see FlickemonEngine.flickHold), by which time
+        // the student is often watching, and the notice below says the same.
+        if (returning && !capped && !result.whileWatching
+            && typeof document !== 'undefined' && document.body) {
             try { this.openFlickReturnModal(result); } catch (_) {}
         }
 
@@ -2372,6 +2487,33 @@ class FlickemonUI {
         const life = returning ? 16000 : 7000;
         setTimeout(() => el.classList.add('is-leaving'), life);
         setTimeout(() => el.remove(), life + 600);
+    }
+
+    /**
+     * Says that this page has lost the extension: Flickémon was updated or
+     * reloaded after the page opened. Its scripts keep running and the game
+     * looks alive, but nothing it does can be saved, so a student watching on
+     * would lose all of it without knowing. Shown once, and it stays.
+     */
+    showReloadNotice() {
+        if (this.reloadNoticeShown) return;
+        const wrapper = document.querySelector('.flickemon-widgets-wrapper');
+        if (!wrapper) return;
+        this.reloadNoticeShown = true;
+        const existing = wrapper.querySelector('.flick-credit');
+        if (existing) existing.remove();
+        const el = document.createElement('div');
+        el.className = 'flick-credit flick-reload-notice';
+        el.setAttribute('role', 'alert');
+        el.innerHTML = `
+            <span class="flick-credit-mark">!</span>
+            <span class="flick-credit-text">
+                <b>Flickémon was updated</b>
+                <small>Reload this page to keep saving your progress. Nothing on it is saved until then.</small>
+            </span>
+            <button class="flick-reload-btn" type="button">Reload</button>`;
+        el.querySelector('.flick-reload-btn').addEventListener('click', () => location.reload());
+        wrapper.appendChild(el);
     }
 
     /**
@@ -2481,6 +2623,11 @@ class FlickemonUI {
         const oneIn = n => `1 in ${Math.round(1 / n).toLocaleString()}`;
         const mins = ms => Math.round(ms / 60000);
         const bal = c.BALANCE_REFERENCE;
+        // Hours as blocks of lectures, to the nearest half: 50h is "2½".
+        const blocks = hours => {
+            const n = Math.round((hours / bal.blockHours) * 2) / 2;
+            return `${Math.floor(n) || ''}${n % 1 ? '½' : ''}`;
+        };
 
         const section = (title, body) => `
             <section class="guide-section">
@@ -2568,10 +2715,11 @@ class FlickemonUI {
                         ['Fully evolved', `about ${bal.fullyEvolvedHours.capture} hours in capture mode, ${bal.fullyEvolvedHours.exp} in EXP mode`],
                         [`Level ${c.MAX_LEVEL}`, `about ${bal.maxLevelHours.capture} hours in capture mode, ${bal.maxLevelHours.exp} in EXP mode`],
                     ])}
-                    <p class="guide-block"><strong>One block, one fully evolved Pokémon.</strong>
+                    <p class="guide-block"><strong>A fully evolved partner is a term's work.</strong>
                     A block of a medical subject averages around ${bal.blockHours} hours of
-                    recordings — so watching a block through gets a starter to its final form
-                    in capture mode, or two of them in EXP mode.</p>
+                    recordings, so a starter reaches its final form after about
+                    ${blocks(bal.fullyEvolvedHours.capture)} blocks in capture mode, or
+                    ${blocks(bal.fullyEvolvedHours.exp)} in EXP mode.</p>
                     <p class="guide-note">The middle levels are the long part. The last few are
                     quick, because wild Pokémon scale up with you.</p>`)}
 

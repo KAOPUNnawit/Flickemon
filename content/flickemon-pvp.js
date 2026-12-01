@@ -115,10 +115,11 @@ class FlickemonPvp {
 
         const status = await this.engine.pvpMyCode();
         if (!status || !status.signedIn) {
-            modal.body.innerHTML = `<div class="pvp-notice">
-                <p class="pvp-8bit">SIGN IN TO BATTLE</p>
-                <p class="pvp-sub">PVP needs an account so trainers can find each other.</p>
-            </div>`;
+            this.ui.renderSignInNeeded(modal.body, {
+                title: 'SIGN IN TO BATTLE',
+                sub: 'PVP needs an account so trainers can find each other.',
+                onSignedIn: async () => { await this.leave(); await this.open(); },
+            });
             return;
         }
 

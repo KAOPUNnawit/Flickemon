@@ -10,25 +10,33 @@
 
     console.log('[Flickémon Extension] Loading content script...');
 
+    // ── One copy per page ────────────────────────────────────────────────
+    //
+    // A student can have Flickémon installed twice -- the beta, loaded
+    // unpacked, and the Web Store build -- and Chrome runs both on every Flick
+    // page. They share the DOM and nothing else: the mark that says the player
+    // is already being followed is in the DOM, so whichever copy came second
+    // never followed it, and paid everything the first one watched back as
+    // "studied on another device". The first copy to arrive keeps the page;
+    // any other stands down and says why.
+    const COPY_ATTR = 'data-flickemon-copy';
+    const thisCopy = (() => {
+        try { return (chrome && chrome.runtime && chrome.runtime.id) || 'flickemon'; } catch { return 'flickemon'; }
+    })();
+    const pageRoot = document.documentElement;
+    const holder = pageRoot && pageRoot.getAttribute(COPY_ATTR);
+    if (holder && holder !== thisCopy) {
+        console.warn('[Flickémon Extension] Another copy of Flickémon (' + holder + ') is already ' +
+            'running on this page, so this one (' + thisCopy + ') is staying out of its way. ' +
+            'Remove one of them in chrome://extensions.');
+        if (pageRoot) pageRoot.setAttribute('data-flickemon-extra-copy', thisCopy);
+        return;
+    }
+    if (pageRoot) pageRoot.setAttribute(COPY_ATTR, thisCopy);
+
     async function initExtension() {
         // Initialize core game engine
         if (window.flickemonEngine) await window.flickemonEngine.init();
-
-        // Shared-computer handover watch. Library machines are the reason: a
-        // student who signs in to Flick after the previous one walked away must
-        // not inherit their still-authenticated Flickémon session.
-        if (window.flickemonEngine
-            && typeof window.flickemonEngine.startFlickAccountGuard === 'function') {
-            window.flickemonEngine.startFlickAccountGuard();
-        }
-
-        // Signed out, but signed in to Flick: ask Google, without a window,
-        // for that one account. Most returning students are simply signed in;
-        // anyone else sees the sign-in button exactly as before.
-        if (window.flickemonEngine
-            && typeof window.flickemonEngine.trySilentSignIn === 'function') {
-            window.flickemonEngine.trySilentSignIn().catch(() => {});
-        }
 
         // Create extension container root
         const rootContainer = document.createElement('div');
@@ -51,7 +59,16 @@
             // study time is measured from a <video> element. Its presence is the
             // signal — matching on URL shape would need updating whenever the
             // site's routes change, and course/list pages share a path prefix.
-            const hasPlayer = !!document.querySelector('video');
+            //
+            // Looked for inside the course page only. Ionic keeps the pages the
+            // student came through in the DOM, hidden, and the widget must land
+            // on the one on screen. See FlickProgress.coursePage.
+            const FP = window.FlickProgress;
+            const page = (FP && typeof FP.coursePage === 'function' && FP.coursePage(document)) || document;
+            // The player too, not only a <video>: a YouTube lecture plays in an
+            // iframe inside it, and video.js 10 keeps DASH's <video> in a shadow
+            // root, and the widget should not vanish for either.
+            const hasPlayer = !!page.querySelector('video, video-player, .video-js');
 
             if (!hasPlayer) {
                 const existingWrapper = document.querySelector('.flickemon-widgets-wrapper');
@@ -59,7 +76,8 @@
                 return;
             }
 
-            const containerTarget = document.querySelector('ion-col[size="12"]') || document.querySelector('.scroll-area') || document.body;
+            const containerTarget = page.querySelector('ion-col[size="12"]') || page.querySelector('.scroll-area')
+                || document.querySelector('ion-col[size="12"]') || document.body;
             let existingWrapper = document.querySelector('.flickemon-widgets-wrapper');
             
             if (existingWrapper) {
@@ -89,6 +107,13 @@
         // into one check, and the page still settles within a frame or two.
         let injectQueued = false;
         const observer = new MutationObserver(() => {
+            // At once, not on the coalesced tick or the one-second poll below.
+            // video.js 10 builds a new media element for every lecture, and
+            // the player has to be followed from its first event: Flick's
+            // resume seek, and any skip made while the lecture loads, are this
+            // device's. A second late, a drag in that second was taken for
+            // where Flick had left off, and the jump paid as another device's.
+            hookVideoPlayers();
             if (injectQueued) return;
             injectQueued = true;
             requestAnimationFrame(() => {
@@ -114,11 +139,21 @@
         // before pressing play on anything.
         let lastHarvestAt = 0;
         let harvesting = false;
+        // A reading the engine is holding back says when to look again: a
+        // quiet page may not change for a while, and the hold should end on
+        // time rather than at Flick's next re-render.
+        let recheckTimer = null;
         function harvestFlickProgress(opts = {}) {
             const force = Boolean(opts && opts.force);
             const isLogin = Boolean(opts && opts.isLogin);
             const engine = window.flickemonEngine;
-            if (!engine || !window.FlickProgress || harvesting) return;
+            if (!engine || !window.FlickProgress) return;
+            if (harvesting) {
+                // Asked for on purpose -- a sign-in, or a hold coming due --
+                // while a reading is still running: run it again after.
+                if (force) setTimeout(() => harvestFlickProgress(opts), 1000);
+                return;
+            }
 
             const wait = (engine.config && engine.config.FLICK_HARVEST_INTERVAL_MS) || 60000;
             const now = Date.now();
@@ -134,9 +169,18 @@
             harvesting = true;
             Promise.resolve(engine.creditFlickProgress(reading))
                 .then(result => {
+                    if (result && result.recheckAt) {
+                        clearTimeout(recheckTimer);
+                        recheckTimer = setTimeout(() => harvestFlickProgress({ force: true, isLogin }),
+                            Math.max(1000, result.recheckAt - Date.now()));
+                    }
                     if (result && isLogin) {
                         result.isLogin = true;
                     }
+                    // Lands while a lecture is playing here only after a hold,
+                    // and a modal in front of the lecture is the wrong way to
+                    // say it then. See FlickemonUI.showFlickCredit.
+                    if (result && result.credited > 0) result.whileWatching = anyLecturePlaying();
                     // The cap is surfaced too: credit that stops without a
                     // word reads as a bug rather than a rule.
                     const worthSaying = result
@@ -272,9 +316,23 @@
             const same = (a, b) => Boolean(a && b && a.title === b.title
                 && a.durationSec === b.durationSec);
 
+            // The page this player belongs to, which is where its course and
+            // its highlighted row are. Not the document: Ionic keeps the pages
+            // the student came through in it, hidden, and the first title in
+            // the document is not this course's. See FlickProgress.coursePage.
+            // closest() stops at a shadow root, so a <video> inside a media
+            // element climbs out through its host.
+            const pageOf = () => {
+                for (let node = video; node; node = node.getRootNode && node.getRootNode().host) {
+                    const page = typeof node.closest === 'function' && node.closest('.ion-page');
+                    if (page) return page;
+                }
+                return document;
+            };
+
             /** The highlighted row, once there is a reason to believe it. */
             const identify = () => {
-                const found = FP.activeLecture(document);
+                const found = FP.activeLecture(pageOf());
                 if (!found || !found.title) return null;
 
                 // The source that is actually loaded knows how long it is, and
@@ -320,7 +378,7 @@
                 // The course is read whether or not the lecture could be: the
                 // header does not lag the source the way the highlight does, and
                 // a stretch that cannot be named must still hold its course.
-                const course = FP.parseCourseName(document);
+                const course = FP.parseCourseName(pageOf());
                 if (course) span.course = course;
 
                 span.sentTo = span.to;
@@ -335,7 +393,7 @@
 
             // A new source is a new lecture, or the same one opened again.
             const reset = () => {
-                stale = FP.activeLecture(document);
+                stale = FP.activeLecture(pageOf());
                 span = null;
                 pickup = null;
             };
@@ -356,11 +414,40 @@
             for (const evt of ['seeked', 'pause', 'ended']) {
                 video.addEventListener(evt, () => report(true));
             }
+            // Stopping is when this device's part of the lecture should reach
+            // the cloud soon, rather than on the slow timer: the student may be
+            // moving to another computer, whose copy must know what was
+            // watched here before it reads Flick. See notePlaybackStopped.
+            for (const evt of ['pause', 'ended']) {
+                video.addEventListener(evt, () => {
+                    if (typeof engine.notePlaybackStopped === 'function') engine.notePlaybackStopped();
+                });
+            }
             if (video.readyState >= 3) { begin(); report(true); }
         }
 
-        function hookVideoPlayer() {
-            const video = document.querySelector('video');
+        /** Every lecture player on the page. See FlickProgress.videosIn. */
+        function pageVideos() {
+            return window.FlickProgress ? window.FlickProgress.videosIn(document)
+                : Array.from(document.querySelectorAll('video'));
+        }
+
+        /** Whether a lecture is playing on this page right now. */
+        function anyLecturePlaying() {
+            return pageVideos().some(v => !v.paused && !v.ended && v.readyState >= 2);
+        }
+
+        /**
+         * Follows every player on the page, not only the first. Ionic keeps a
+         * course page the student has moved on from in the DOM, hidden, and
+         * its <video> comes first -- following only that one left the player
+         * actually in use unwatched, and all of its progress unexplained.
+         */
+        function hookVideoPlayers() {
+            for (const video of pageVideos()) hookVideoPlayer(video);
+        }
+
+        function hookVideoPlayer(video) {
             if (!video || video.dataset.flickemonHooked) return;
             video.dataset.flickemonHooked = 'true';
 
@@ -382,15 +469,23 @@
             if (flickemonUI.music) flickemonUI.music.bindLectureVideo(video);
         }
 
-        // Cheap by design: one querySelector, and the dataset flag makes every
-        // call after the first a no-op. The player is created asynchronously by
-        // the site's router, so polling is the only reliable hook point.
+        // Cheap by design: one query, and the dataset flag makes every call
+        // after the first a no-op. The player is created asynchronously by the
+        // site's router, so polling is the only reliable hook point.
         setInterval(() => {
-            hookVideoPlayer();
+            hookVideoPlayers();
             // Music can be started after the video was already hooked; the
             // dataset flag inside bindLectureVideo keeps this idempotent.
-            const video = document.querySelector('video');
-            if (video && flickemonUI.music) flickemonUI.music.bindLectureVideo(video);
+            if (flickemonUI.music) {
+                for (const video of pageVideos()) flickemonUI.music.bindLectureVideo(video);
+            }
+            // Reloading or updating the extension leaves this page running
+            // scripts that can no longer save anything. Say so, once.
+            const engine = window.flickemonEngine;
+            if (engine && typeof engine.extensionConnected === 'function' && !engine.extensionConnected()
+                && typeof flickemonUI.showReloadNotice === 'function') {
+                flickemonUI.showReloadNotice();
+            }
         }, 1000);
         console.log('[Flickémon Extension] Fully initialized and hooked to page.');
     }

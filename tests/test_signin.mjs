@@ -1,15 +1,16 @@
 /**
- * Signing in on a computer with many Google accounts.
- * ───────────────────────────────────────────────────
- * A library PC's Chrome holds a dozen @docchula.com accounts, and so does many
- * a student's own laptop. Sign-in used to open Google's chooser every time and
- * then refuse whichever account was not the one Flick is signed in as -- the
- * wrong pick was easy and the refusal came after it.
+ * Signing in on a computer with several Google accounts.
+ * ──────────────────────────────────────────────────────
+ * Flickémon is for a student's own computer, whose Chrome often holds more than
+ * one Google account: a personal one beside a faculty one, or two faculty ones.
+ * Sign-in used to be bound to the account Flick was signed in as, for shared
+ * library PCs -- and on such a laptop it refused the account that held the
+ * student's save, even from "Use a different Google account", and signed them
+ * out again whenever Flick's account read differently.
  *
- * Now the Flick account is asked for by name: first with no window at all,
- * then with Google's page pointed at that account rather than at a list. The
- * chooser is only for "Use a different Google account". These run the real
- * background/auth.js and service worker against a fake chrome.identity.
+ * Now every sign-in opens Google's chooser and keeps whichever permitted
+ * account the student picks. These run the real background/auth.js and service
+ * worker against a fake chrome.identity, then the engine's half.
  */
 import { createRequire } from 'node:module';
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -66,75 +67,61 @@ await import(ROOT + 'background/service-worker.js');
 const send = (msg) => new Promise(res => listener(msg, {}, res));
 const reset = async () => { flows.length = 0; await auth.signOut(); for (const k of Object.keys(session)) delete session[k]; };
 
-console.log('\n=== the Flick account is asked for by name ===');
+console.log('\n=== every sign-in opens the account chooser ===');
 {
     await reset();
     googleAccount = 'alice@docchula.com';
-    google = ({ interactive, params }) => (!interactive && params.get('prompt') === 'none'
-        ? { access_token: 'tok' } : { error: 'unexpected' });
-    const res = await send({ type: 'AUTH_SIGN_IN', requireEmail: 'alice@docchula.com' });
+    google = ({ interactive }) => (interactive ? { access_token: 'tok' } : { error: 'unexpected' });
+    const res = await send({ type: 'AUTH_SIGN_IN' });
     check('signed in', res.ok === true && res.email === 'alice@docchula.com', JSON.stringify(res));
-    check('with no window at all', flows.length === 1 && flows[0].interactive === false,
+    check('through one window', flows.length === 1 && flows[0].interactive === true,
         JSON.stringify(flows.map(f => f.interactive)));
-    check('asking for exactly that account', flows[0].params.get('login_hint') === 'alice@docchula.com');
-    check('silently', flows[0].params.get('prompt') === 'none');
-    check('and patient with Google\'s own redirects',
-        flows[0].details.abortOnLoadForNonInteractive === false && flows[0].details.timeoutMsForNonInteractive > 0);
+    check('showing Google\'s chooser', flows[0].params.get('prompt') === 'select_account',
+        flows[0].params.get('prompt'));
+    check('not aimed at any one account', !flows[0].params.has('login_hint'));
 }
 
-console.log('\n=== when Google needs the student, it goes to that account, not a list ===');
-{
-    await reset();
-    google = ({ interactive }) => (interactive ? { access_token: 'tok' } : { error: 'interaction_required' });
-    const res = await send({ type: 'AUTH_SIGN_IN', requireEmail: 'alice@docchula.com' });
-    check('signed in', res.ok === true, JSON.stringify(res));
-    check('silent first, then a window', flows.length === 2 && !flows[0].interactive && flows[1].interactive);
-    check('pointed at the Flick account', flows[1].params.get('login_hint') === 'alice@docchula.com');
-    check('with no account chooser forced on top', !flows[1].params.has('prompt'),
-        flows[1].params.get('prompt'));
-}
-
-console.log('\n=== a different account is still refused, and nothing is kept ===');
+console.log('\n=== whichever permitted account is picked is the one signed in ===');
 {
     await reset();
     googleAccount = 'bob@docchula.com';
     google = () => ({ access_token: 'tok' });
     const res = await send({ type: 'AUTH_SIGN_IN', requireEmail: 'alice@docchula.com' });
-    check('refused', res.ok === false && /alice@docchula\.com/.test(res.error), JSON.stringify(res));
+    check('bob is signed in, whatever account anything else names',
+        res.ok === true && res.email === 'bob@docchula.com', JSON.stringify(res));
+    const status = await send({ type: 'AUTH_STATUS' });
+    check('and stays signed in', status.signedIn === true && status.email === 'bob@docchula.com',
+        JSON.stringify(status));
+    googleAccount = 'alice@docchula.com';
+}
+
+console.log('\n=== "Use a different Google account" asks for consent again ===');
+{
+    await reset();
+    google = () => ({ access_token: 'tok' });
+    await send({ type: 'AUTH_SIGN_IN', prompt: 'select_account consent' });
+    check('one window, the chooser with consent', flows.length === 1 && flows[0].interactive
+        && flows[0].params.get('prompt') === 'select_account consent');
+}
+
+console.log('\n=== an account outside the faculty is still refused, and nothing is kept ===');
+{
+    await reset();
+    googleAccount = 'someone@gmail.com';
+    google = () => ({ access_token: 'tok' });
+    const res = await send({ type: 'AUTH_SIGN_IN' });
+    check('refused', res.ok === false && /@docchula\.com/.test(res.error), JSON.stringify(res));
     check('and not signed in', (await send({ type: 'AUTH_STATUS' })).signedIn === false);
     googleAccount = 'alice@docchula.com';
 }
 
-console.log('\n=== "Use a different Google account" still opens the chooser ===');
+console.log('\n=== closing the chooser signs nobody in ===');
 {
     await reset();
-    google = () => ({ access_token: 'tok' });
-    await send({ type: 'AUTH_SIGN_IN', prompt: 'select_account consent', requireEmail: 'alice@docchula.com' });
-    check('one window, the chooser', flows.length === 1 && flows[0].interactive
-        && flows[0].params.get('prompt') === 'select_account consent');
-}
-
-console.log('\n=== signing in by itself ===');
-{
-    await reset();
-    google = ({ interactive }) => (interactive ? { access_token: 'tok' } : { error: 'login_required' });
-    const res = await send({ type: 'AUTH_SIGN_IN_SILENT', requireEmail: 'alice@docchula.com' });
-    check('a silent attempt never opens a window', flows.length === 1 && flows[0].interactive === false);
-    check('and reports that it needs the student', res.ok === false && res.reason === 'needs-you', JSON.stringify(res));
-
-    flows.length = 0;
-    const again = await send({ type: 'AUTH_SIGN_IN_SILENT', requireEmail: 'alice@docchula.com' });
-    check('it is not asked again on every page', again.reason === 'tried' && flows.length === 0);
-
-    google = () => ({ access_token: 'tok' });
-    await send({ type: 'AUTH_SIGN_IN', requireEmail: 'alice@docchula.com' });
-    await send({ type: 'AUTH_SIGN_OUT' });
-    flows.length = 0;
-    const later = await send({ type: 'AUTH_SIGN_IN_SILENT', requireEmail: 'alice@docchula.com' });
-    check('signing in by hand clears that, so next time it is silent',
-        later.ok === true && flows.length === 1 && flows[0].interactive === false, JSON.stringify(later));
-    check('without an account to ask for, it does nothing',
-        (await send({ type: 'AUTH_SIGN_IN_SILENT' })).reason === 'no-account');
+    google = () => ({ lastError: 'The user did not approve access.' });
+    const res = await send({ type: 'AUTH_SIGN_IN' });
+    check('reported as a failure', res.ok === false && /did not approve/.test(res.error), JSON.stringify(res));
+    check('and not signed in', (await send({ type: 'AUTH_STATUS' })).signedIn === false);
 }
 
 // ── The engine's half ──
@@ -148,58 +135,77 @@ console.log('\n=== the engine ===');
     const e = globalThis.window.flickemonEngine;
     e.isLoaded = true;
 
-    let reads = 0;
-    globalThis.window.FlickemonFlickIdentity = {
-        sameAccount: (a, b) => a === b,
-        // Unreadable twice, as Flick's database can be while Firebase starts.
-        currentFlickIdentity: async () => (++reads < 3 ? null : { email: 'alice@docchula.com', source: 't' }),
-    };
     let sent = [];
-    let signedIn = false;
-    e.sendToWorker = async (msg) => {
+    const answering = (account) => async (msg) => {
         sent.push(msg);
-        if (msg.type === 'AUTH_STATUS') return { configured: true, signedIn, email: signedIn ? 'alice@docchula.com' : null };
-        if (msg.type === 'AUTH_SIGN_IN_SILENT') { signedIn = true; return { ok: true, uid: 'u-alice', email: 'alice@docchula.com' }; }
+        if (msg.type === 'AUTH_SIGN_IN') return { ok: true, uid: 'u-' + account, email: account + '@docchula.com' };
         if (msg.type === 'CLOUD_PULL') return { signedIn: true, state: null };
         return { ok: true };
     };
-    const ok = await e.trySilentSignIn();
-    check('a brief unreadable Flick session is retried, not refused', ok === true && reads === 3, String(reads));
-    check('the save now belongs to the account', e.gameState.ownerUid === 'u-alice');
 
-    sent = [];
-    check('already signed in, it does nothing', (await e.trySilentSignIn()) === false
-        && !sent.some(m => m.type === 'AUTH_SIGN_IN_SILENT'));
+    e.sendToWorker = answering('alice');
+    const res = await e.signIn();
+    const asked = sent.find(m => m.type === 'AUTH_SIGN_IN');
+    check('signing in names no account for Google to insist on', asked && !('requireEmail' in asked),
+        JSON.stringify(asked));
+    check('and the save belongs to the account picked', res.uid === 'u-alice' && e.gameState.ownerUid === 'u-alice');
 
-    // Signing out by hand is respected: no silent sign-in straight back.
-    globalThis.chrome = { storage: { local: area(store) } };
-    reads = 10;
+    // Two accounts on one computer: the second must not inherit the first's party.
+    await e.chooseStarter(1);
+    e.gameState.ownerUid = 'u-alice';
+    e.sendToWorker = answering('bob');
+    await e.switchAccount();
+    check('switching to another account leaves the first one\'s party behind',
+        e.gameState.ownerUid === 'u-bob' && !e.gameState.hasStarted, JSON.stringify({
+            owner: e.gameState.ownerUid, started: e.gameState.hasStarted }));
+
+    // Reloading or updating the extension leaves an open tab running its old
+    // scripts with chrome.runtime's id gone, and every message failing. That
+    // surfaced as a bare "Sign-in failed", with nothing to say why.
+    const realId = globalThis.chrome.runtime.id;
+    delete globalThis.chrome.runtime.id;
+    let reached = false;
+    e.sendToWorker = async () => { reached = true; return null; };
+    let caught = null;
+    try { await e.signIn(); } catch (err) { caught = err; }
+    check('signing in on a cut-off page is refused with a reason',
+        caught && caught.code === 'reload-page' && /Reload the page/.test(caught.message),
+        caught && caught.message);
+    check('before Google is even asked', reached === false);
+    globalThis.chrome.runtime.id = realId;
+
+    // The worker going quiet mid-sign-in, on a page still connected: it may
+    // have finished and lost only the reply, so what it holds is asked for.
+    e.gameState = e.createEmptyState();
     e.sendToWorker = async (msg) => {
-        sent.push(msg);
-        if (msg.type === 'AUTH_STATUS') return { configured: true, signedIn, email: signedIn ? 'alice@docchula.com' : null };
-        if (msg.type === 'AUTH_SIGN_OUT') { signedIn = false; return { ok: true }; }
-        if (msg.type === 'AUTH_SIGN_IN_SILENT') { signedIn = true; return { ok: true, uid: 'u-alice', email: 'alice@docchula.com' }; }
-        if (msg.type === 'AUTH_SIGN_IN') { signedIn = true; return { ok: true, uid: 'u-alice', email: 'alice@docchula.com' }; }
+        if (msg.type === 'AUTH_SIGN_IN') return null;
+        if (msg.type === 'AUTH_STATUS') return { configured: true, signedIn: true, uid: 'u-alice', email: 'alice@docchula.com' };
         if (msg.type === 'CLOUD_PULL') return { signedIn: true, state: null };
         return { ok: true };
     };
-    await e.signOut({ byHand: true });
-    sent = [];
-    check('after signing out by hand, it does not sign straight back in',
-        (await e.trySilentSignIn()) === false && !sent.some(m => m.type === 'AUTH_SIGN_IN_SILENT'));
-    await e.signIn();
-    await e.signOut();
-    check('a sign-out it did itself (a handover) does not count', (await e.trySilentSignIn()) === true);
+    caught = null;
+    let lost = null;
+    try { lost = await e.signIn(); } catch (err) { caught = err; }
+    check('a lost reply to a sign-in that did finish counts as signed in',
+        !caught && lost && lost.uid === 'u-alice', caught ? caught.message : JSON.stringify(lost));
 
-    signedIn = false;
-    e.sendToWorker = async () => { throw new Error('worker gone'); };
-    check('and it never throws', (await e.trySilentSignIn()) === false);
+    e.sendToWorker = async (msg) => (msg.type === 'AUTH_STATUS' ? { configured: true, signedIn: false } : null);
+    caught = null;
+    try { await e.signIn(); } catch (err) { caught = err; }
+    check('one that did not finish says the background service stopped, not just "failed"',
+        caught && /background service/.test(caught.message) && caught.code !== 'reload-page',
+        caught && caught.message);
 
-    const src = require('fs').readFileSync(ROOT + 'content/flickemon-engine.js', 'utf8');
-    const guard = src.slice(src.indexOf('async enforceFlickAccount()'), src.indexOf('startFlickAccountGuard('));
-    check('a handover signs the next student in by itself', /trySilentSignIn\(\)/.test(guard));
+    e.sendToWorker = async (msg) => (msg.type === 'AUTH_SIGN_IN'
+        ? { ok: false, error: 'The user did not approve access.' } : null);
+    caught = null;
+    try { await e.signIn(); } catch (err) { caught = err; }
+    check('a refusal keeps its own message', caught && caught.message === 'The user did not approve access.',
+        caught && caught.message);
+
     const boot = require('fs').readFileSync(ROOT + 'content/content-script.js', 'utf8');
-    check('and so does opening a Flick page signed out', /trySilentSignIn\(\)/.test(boot));
+    check('opening a Flick page never signs anyone in or out by itself',
+        !/trySilentSignIn|startFlickAccountGuard/.test(boot));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

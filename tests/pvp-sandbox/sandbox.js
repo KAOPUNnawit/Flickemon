@@ -98,8 +98,6 @@
                      uid: PLAYER.uid, pending: false };
         },
         async AUTH_SIGN_IN() { return { ok: true, email: PLAYER.email, uid: PLAYER.uid }; },
-        // Signed in already, so there is nothing for a silent attempt to do.
-        async AUTH_SIGN_IN_SILENT() { return { ok: false, reason: 'tried' }; },
         async AUTH_SIGN_OUT() { return { ok: true }; },
         async AUTH_SWITCH() { return { ok: true, email: PLAYER.email, uid: PLAYER.uid }; },
         // Stand-ins: the sandbox has no chrome.identity, and the sign-in gate

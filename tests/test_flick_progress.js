@@ -8,7 +8,7 @@ require(ROOT + 'content/flickemon-battle.js');
 global.chrome = {
     storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
                onChanged: { addListener: () => {} } },
-    runtime: { sendMessage: async () => null },
+    runtime: { id: 'test-extension', sendMessage: async () => null },
 };
 global.document = { visibilityState: 'visible', addEventListener: () => {} };
 global.setTimeout = f => { f(); return 0; }; global.clearTimeout = () => {}; global.setInterval = () => 0;
@@ -19,6 +19,12 @@ require(ROOT + 'content/flickemon-ui.js');
 const e = global.window.flickemonEngine;
 const cfg = global.window.FlickemonConfig;
 const FP = global.window.FlickProgress;
+
+// What a rise is worth, and every bound on it, is what this file is about.
+// When one may be paid -- once it has stopped moving, and once the cloud has
+// said no other computer played it -- is test_flick_cross_device.js's, so
+// here a rise is paid on the reading that finds it, as it always was.
+cfg.FLICK_STABLE_MS = 0;
 
 let pass = 0, fail = 0;
 const check = (n, c, d = '') => c
@@ -180,6 +186,12 @@ const reset = () => {
     // shares one simulated day — without this each block inherits whatever the
     // last one spent.
     e.gameState.dailyProgress = {};
+    // What the page has seen move is the page's own memory, and blocks here
+    // read at times that go backwards from one block to the next.
+    e.flickLive = new Map();
+    // No cloud here: nothing to wait on from another computer. See
+    // test_flick_cross_device.js.
+    e.cloudSignedIn = false;
 };
 // One lecture, watched `min` minutes of a 120-minute recording.
 const watched = min => FP.readCourse(page(
@@ -305,8 +317,9 @@ console.log('\n=== nothing legible about what is being studied leaves the device
     check('the payload carries the marks', flat.includes('flickSeen'));
     check('but no lecture title', !flat.includes('Cardiovascular'));
     check('and no course name', !flat.includes('Cardiology'));
+    // "k" says the course in it is the course page's own name; see isFlickKey.
     check('the keys are hex digests', Object.keys(e.gameState.flickSeen)
-        .every(k => /^[0-9a-f]{12}$/.test(k)), JSON.stringify(Object.keys(e.gameState.flickSeen)));
+        .every(k => /^k[0-9a-f]{12}$/.test(k)), JSON.stringify(Object.keys(e.gameState.flickSeen)));
 }
 
 console.log('\n=== two devices do not pay for the same hour twice ===');
@@ -336,11 +349,16 @@ console.log('\n=== a poisoned save is repaired, not trusted ===');
     // Too high silently stops crediting a real lecture forever; too low pays
     // for it twice; a mark from the future suppresses everything until the
     // clock catches up.
-    const s = e.normalizeState({ flickSeen: { good: 100, bad: -5, worse: 'lots' },
+    const s = e.normalizeState({ flickSeen: { kaaaa00000001: 100, kaaaa00000002: -5, kaaaa00000003: 'lots',
+                                              '5f0e3c2a9b1d': 400 },
                                  flickCheckedAt: Date.now() + 9e9 });
-    check('negative marks are dropped', !('bad' in s.flickSeen));
-    check('non-numeric marks are dropped', !('worse' in s.flickSeen));
-    check('sound marks survive', s.flickSeen.good === 100);
+    check('negative marks are dropped', !('kaaaa00000002' in s.flickSeen));
+    check('non-numeric marks are dropped', !('kaaaa00000003' in s.flickSeen));
+    check('sound marks survive', s.flickSeen.kaaaa00000001 === 100);
+    // Keyed by whichever page Ionic had first in the document, an old mark
+    // went stale while the student studied under another key. It cannot be
+    // trusted against a reading again, so the lecture starts over as never seen.
+    check('a mark under the old key format is dropped', !('5f0e3c2a9b1d' in s.flickSeen));
     check('a mark from the future is reset', s.flickCheckedAt === 0);
 
     const s2 = e.normalizeState({ flickSeen: 'nope' });
@@ -530,7 +548,13 @@ console.log('\n=== a phone session nobody has read is still paid when it is pick
     // Less at most a minute: the stretch is read with Flick's rounding either side.
     check('the phone\'s half hour is paid, and the quarter hour played here is not',
         r.rawMinutes >= 29 - 0.01 && r.rawMinutes <= 30 + 0.01, String(r.rawMinutes));
-    check('the stretch is settled rather than kept',
+    // Kept while the player has only just stopped: a reading this soon can be
+    // ahead of the pause's own post, and letting go here would pay that post
+    // when it lands. Let go once the player has been still long enough.
+    check('the stretch is kept while the player has only just stopped',
+        Object.keys(e.gameState.flickPlayedHere).length === 1);
+    await e.creditFlickProgress(watched(45), NOW + cfg.FLICK_LET_GO_QUIET_MS);
+    check('and settled once it has been still long enough for Flick to show its last post',
         Object.keys(e.gameState.flickPlayedHere).length === 0);
 }
 
@@ -543,8 +567,10 @@ console.log('\n=== carrying on from here on a phone is paid ===');
     await e.creditFlickProgress(watched(40), NOW - 79 * MIN);
     // The laptop closes; the phone goes on from minute 40 to 70.
     const r = await e.creditFlickProgress(watched(70), NOW);
+    // Less at most the minute of rounding allowed beside the stretch, which
+    // nothing has read since this device stopped.
     check('the thirty minutes past where this device stopped are paid',
-        near(r.rawMinutes, 30, 0.1), String(r.rawMinutes));
+        r.rawMinutes >= 29 - 0.01 && r.rawMinutes <= 30 + 0.01, String(r.rawMinutes));
 }
 
 console.log('\n=== another lecture on a phone meanwhile is paid, once there was time for it ===');
@@ -632,7 +658,8 @@ console.log('\n=== a spent day still settles what was played here ===');
     reset();
     await e.creditFlickProgress(watched(0), NOW - 60 * MIN);
     e.creditDailyProgress({ flickMin: cfg.FLICK_DAILY_CAP_MINUTES });
-    await playHere(0, 20, NOW - 1 * MIN);
+    // Stopped long enough ago for Flick to have shown its last post.
+    await playHere(0, 20, NOW - 2 * MIN);
     const capped = await e.creditFlickProgress(watched(20), NOW);
     check('the cap is reported', capped.reason === 'daily-cap', capped.reason);
     check('and the stretch was settled all the same',
@@ -654,12 +681,12 @@ console.log('\n=== another Flick tab\'s accounting is folded in, and can only wi
     };
     const T0 = NOW - 30 * MIN, T1 = NOW - 10 * MIN;
 
-    let s = merged({ flickSeen: { a: 100, b: 500 } }, { flickSeen: { a: 300, b: 200, c: 50 } });
+    let s = merged({ flickSeen: { ka: 100, kb: 500 } }, { flickSeen: { ka: 300, kb: 200, kc: 50 } });
     check('a mark takes the furthest of the two',
-        s.flickSeen.a === 300 && s.flickSeen.b === 500 && s.flickSeen.c === 50, JSON.stringify(s.flickSeen));
+        s.flickSeen.ka === 300 && s.flickSeen.kb === 500 && s.flickSeen.kc === 50, JSON.stringify(s.flickSeen));
 
-    s = merged({ flickSeen: {} }, { flickSeen: { d: -5, f: 1e9, g: 'x' } });
-    check('a poisoned mark on disk is not adopted', Object.keys(s.flickSeen).length === 0,
+    s = merged({ flickSeen: {} }, { flickSeen: { kd: -5, kf: 1e9, k9: 'x', '5f0e3c2a9b1d': 40 } });
+    check('a poisoned mark on disk is not adopted, nor one in the old key format', Object.keys(s.flickSeen).length === 0,
         JSON.stringify(s.flickSeen));
 
     s = merged({ flickCheckedAt: T0, flickLocalMinutes: 30 }, { flickCheckedAt: T1, flickLocalMinutes: 2 });
@@ -670,61 +697,62 @@ console.log('\n=== another Flick tab\'s accounting is folded in, and can only wi
     s = merged({ flickCheckedAt: T1, flickLocalMinutes: 3 }, { flickCheckedAt: T0, flickLocalMinutes: 40 });
     check('an older reading changes nothing', s.flickCheckedAt === T1 && s.flickLocalMinutes === 3);
 
-    s = merged({ flickSeen: { L: 100 } },
-        { flickSeen: { L: 100 }, flickPlayedHere: { L: { from: 100, to: 900, at: T1, claims: { 'tabB.1': [100, 900] } } } });
+    const L = 'k1ec7';
+    s = merged({ flickSeen: { [L]: 100 } },
+        { flickSeen: { [L]: 100 }, flickPlayedHere: { [L]: { from: 100, to: 900, at: T1, claims: { 'tabB.1': [100, 900] } } } });
     check('a stretch another tab is playing is adopted, so it is not paid here',
-        s.flickPlayedHere.L && s.flickPlayedHere.L.to === 900, JSON.stringify(s.flickPlayedHere));
+        s.flickPlayedHere[L] && s.flickPlayedHere[L].to === 900, JSON.stringify(s.flickPlayedHere));
 
     // Flick rounds a lecture's length to the minute, so a mark read off the
     // page can sit just above a stretch that is still being played. Dropped
     // for that, the next checkmark was paid as the whole lecture.
-    s = merged({ flickSeen: { L: 723 } },
-        { flickPlayedHere: { L: { from: 0, to: 722.5, at: T1, claims: { 'tabB.1': [0, 722.5] } } } });
+    s = merged({ flickSeen: { [L]: 723 } },
+        { flickPlayedHere: { [L]: { from: 0, to: 722.5, at: T1, claims: { 'tabB.1': [0, 722.5] } } } });
     check('a stretch just below a rounded-up mark is still adopted',
-        s.flickPlayedHere.L && s.flickPlayedHere.L.to === 722.5, JSON.stringify(s.flickPlayedHere));
+        s.flickPlayedHere[L] && s.flickPlayedHere[L].to === 722.5, JSON.stringify(s.flickPlayedHere));
 
     reset();
     e.ownSessions = new Set();
-    e.flickSettledAt = new Map([['L', T1]]);
+    e.flickSettledAt = new Map([[L, T1]]);
     e.mergeFlickAccounting({ flickPlayedHere: {
-        L: { from: 100, to: 900, at: T1 - MIN, claims: { 'tabB.1': [100, 900] } } } });
+        [L]: { from: 100, to: 900, at: T1 - MIN, claims: { 'tabB.1': [100, 900] } } } });
     check('but one this tab settled since it was last reported is not brought back',
-        !e.gameState.flickPlayedHere.L, JSON.stringify(e.gameState.flickPlayedHere));
+        !e.gameState.flickPlayedHere[L], JSON.stringify(e.gameState.flickPlayedHere));
     e.mergeFlickAccounting({ flickPlayedHere: {
-        L: { from: 100, to: 960, at: T1 + MIN, claims: { 'tabB.1': [100, 960] } } } });
+        [L]: { from: 100, to: 960, at: T1 + MIN, claims: { 'tabB.1': [100, 960] } } } });
     check('while the same stretch reported again since is',
-        e.gameState.flickPlayedHere.L && e.gameState.flickPlayedHere.L.to === 960,
+        e.gameState.flickPlayedHere[L] && e.gameState.flickPlayedHere[L].to === 960,
         JSON.stringify(e.gameState.flickPlayedHere));
     e.flickSettledAt = new Map();
 
-    s = merged({ flickPlayedHere: { L: { from: 0, to: 100, at: T0, claims: { 'me.1': [0, 100] } } } },
-        { flickPlayedHere: { L: { from: 0, to: 400, at: T1, claims: { 'me.1': [0, 50], 'tabB.1': [300, 400] } } } },
+    s = merged({ flickPlayedHere: { [L]: { from: 0, to: 100, at: T0, claims: { 'me.1': [0, 100] } } } },
+        { flickPlayedHere: { [L]: { from: 0, to: 400, at: T1, claims: { 'me.1': [0, 50], 'tabB.1': [300, 400] } } } },
         ['me.1']);
     check('two tabs on one lecture hold the union of what each played',
-        s.flickPlayedHere.L.from === 0 && s.flickPlayedHere.L.to === 400
-        && s.flickPlayedHere.L.claims['tabB.1'][1] === 400, JSON.stringify(s.flickPlayedHere.L));
+        s.flickPlayedHere[L].from === 0 && s.flickPlayedHere[L].to === 400
+        && s.flickPlayedHere[L].claims['tabB.1'][1] === 400, JSON.stringify(s.flickPlayedHere[L]));
     check('and this tab\'s own session is taken from memory, not from a stale disk',
-        s.flickPlayedHere.L.claims['me.1'][1] === 100, JSON.stringify(s.flickPlayedHere.L.claims));
+        s.flickPlayedHere[L].claims['me.1'][1] === 100, JSON.stringify(s.flickPlayedHere[L].claims));
 
     // A stretch this tab first filed under the previous lecture and has since
     // moved. On disk it is still under the old name; read back, it would undo
     // the move.
     s = merged({ flickPlayedHere: {} },
-        { flickPlayedHere: { WRONG: { from: 0, to: 600, at: T1, claims: { 'me.2': [0, 600] } } } }, ['me.2']);
-    check('a stretch this tab moved is not brought back under its old name', !s.flickPlayedHere.WRONG);
+        { flickPlayedHere: { k0bad: { from: 0, to: 600, at: T1, claims: { 'me.2': [0, 600] } } } }, ['me.2']);
+    check('a stretch this tab moved is not brought back under its old name', !s.flickPlayedHere.k0bad);
 
     // Against the real clock: the merge has no reading's `now` to go by.
     s = merged({ flickPlayedHere: {} }, { flickPlayedHere: {
-        'c:fresh': { at: Date.now() - 1 * MIN, claims: { 'tabB.1': true } },
-        'c:spent': { at: Date.now() - 60 * MIN, claims: { 'tabB.2': true } },
+        'c:kf1': { at: Date.now() - 1 * MIN, claims: { 'tabB.1': true } },
+        'c:k5': { at: Date.now() - 60 * MIN, claims: { 'tabB.2': true } },
     } });
-    check('a course another tab is holding is held here too', Boolean(s.flickPlayedHere['c:fresh']));
-    check('but one long past its settling time is not revived', !s.flickPlayedHere['c:spent']);
+    check('a course another tab is holding is held here too', Boolean(s.flickPlayedHere['c:kf1']));
+    check('but one long past its settling time is not revived', !s.flickPlayedHere['c:k5']);
 
-    s = merged({ ownerUid: 'uid-bob', flickSeen: { a: 10 } }, { ownerUid: 'uid-alice', flickSeen: { a: 999 },
-        flickCheckedAt: T1, flickPlayedHere: { a: { from: 0, to: 999, at: T1 } } });
+    s = merged({ ownerUid: 'uid-bob', flickSeen: { ka: 10 } }, { ownerUid: 'uid-alice', flickSeen: { ka: 999 },
+        flickCheckedAt: T1, flickPlayedHere: { ka: { from: 0, to: 999, at: T1 } } });
     check('another student\'s save is left out entirely',
-        s.flickSeen.a === 10 && !s.flickPlayedHere.a && s.flickCheckedAt !== T1, JSON.stringify(s.flickSeen));
+        s.flickSeen.ka === 10 && !s.flickPlayedHere.ka && s.flickCheckedAt !== T1, JSON.stringify(s.flickSeen));
     e.ownSessions = new Set();
 }
 
@@ -734,19 +762,27 @@ console.log('\n=== where this device has played never leaves it ===');
     await playHere(10, 20, NOW);
     check('a stretch is recorded', Object.keys(e.gameState.flickPlayedHere).length === 1);
     check('but not synced', !JSON.stringify(e.buildCloudPayload()).includes('flickPlayedHere'));
+    // Its furthest point does go up, as a mark: a second computer reading
+    // Flick before this one has settled it must not pay it as elsewhere.
+    const [playedKey] = Object.keys(e.gameState.flickPlayedHere);
+    check('only how far it got leaves, as a mark another computer will honour',
+        e.buildCloudPayload().flickSeen[playedKey] === 20 * 60,
+        JSON.stringify(e.buildCloudPayload().flickSeen));
 
     const s = e.normalizeState({ flickPlayedHere: {
-        good: { from: 60, to: 120, at: NOW }, backwards: { from: 90, to: 30, at: NOW },
-        huge: { from: 0, to: 9e9, at: NOW }, junk: 'x',
-        future: { from: 0, to: 5, at: Date.now() + 9e9 }, 'c:abc': { at: NOW },
+        k600d: { from: 60, to: 120, at: NOW }, kbac: { from: 90, to: 30, at: NOW },
+        k9e9: { from: 0, to: 9e9, at: NOW }, k0: 'x',
+        kf00: { from: 0, to: 5, at: Date.now() + 9e9 }, 'c:kabc': { at: NOW },
+        '5f0e3c2a9b1d': { from: 0, to: 60, at: NOW },
     } });
-    check('a sound stretch survives', s.flickPlayedHere.good && s.flickPlayedHere.good.to === 120);
+    check('a sound stretch survives', s.flickPlayedHere.k600d && s.flickPlayedHere.k600d.to === 120);
     check('one that runs backwards, or longer than any lecture, is dropped',
-        !('backwards' in s.flickPlayedHere) && !('huge' in s.flickPlayedHere));
-    check('junk is dropped', !('junk' in s.flickPlayedHere));
+        !('kbac' in s.flickPlayedHere) && !('k9e9' in s.flickPlayedHere));
+    check('junk is dropped', !('k0' in s.flickPlayedHere));
     check('a time from the future is repaired rather than trusted',
-        s.flickPlayedHere.future && s.flickPlayedHere.future.at <= Date.now());
-    check('a held course survives', 'c:abc' in s.flickPlayedHere);
+        s.flickPlayedHere.kf00 && s.flickPlayedHere.kf00.at <= Date.now());
+    check('a held course survives', 'c:kabc' in s.flickPlayedHere);
+    check('a stretch under the old key format is dropped', !('5f0e3c2a9b1d' in s.flickPlayedHere));
     check('a corrupt container becomes an empty one',
         JSON.stringify(e.normalizeState({ flickPlayedHere: [] }).flickPlayedHere) === '{}');
 
@@ -781,6 +817,33 @@ console.log('\n=== a local save replaced at sign-in keeps what this device did t
         JSON.stringify(e.gameState.flickSeen) === '{}'
         && JSON.stringify(e.gameState.flickPlayedHere) === '{}');
     e.gameState = saved;
+}
+
+console.log('\n=== a reading taken as the player pauses does not leave its last post to be paid ===');
+{
+    // A lecture of 59:31 is listed as 60 minutes, so Flick can show a position
+    // up to a minute past where the player really is. A pause redraws the
+    // player, which is a reading -- taken before the pause's own post has
+    // reached the page, while the post before it already looks caught up.
+    const listed = left => FP.readCourse(page([row({ title: 'Cranial Nerves', durationMin: 60, leftMin: left })], ''));
+    const name = { course: 'Cardiology', lecture: { title: 'Cranial Nerves', durationSec: 3600 } };
+    const quiet = cfg.FLICK_LET_GO_QUIET_MS;
+    const run = async () => {
+        reset();
+        await e.creditFlickProgress(listed(60), NOW - 60 * MIN);
+        await e.recordPlayedHere({ ...name, from: 0, to: 1031 }, NOW);   // paused at 17:11
+        await e.creditFlickProgress(listed(43), NOW + 100);              // the post before: 17:00
+        const r = await e.creditFlickProgress(listed(42), NOW + 60 * 1000); // the pause's post, shown as 18:00
+        const later = await e.creditFlickProgress(listed(42), NOW + 5 * MIN);
+        return ((r && r.rawMinutes) || 0) + ((later && later.rawMinutes) || 0);
+    };
+    check('the pause\'s own post, rounded up, is not paid', (await run()) === 0);
+    check('and the stretch is let go once the player has been still', Object.keys(e.gameState.flickPlayedHere).length === 0);
+    cfg.FLICK_LET_GO_QUIET_MS = 0;
+    const before = await run();
+    cfg.FLICK_LET_GO_QUIET_MS = quiet;
+    check('let go at the first reading that looks caught up, as before, it was paid -- the 49 seconds',
+        near(before, 49 / 60, 0.02), String(before));
 }
 
 console.log('\n=== Flick\'s rounding and its checkmark are not somebody else\'s ===');

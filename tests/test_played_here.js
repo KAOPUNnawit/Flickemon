@@ -64,7 +64,9 @@ const polls = [];
 const document = {
     readyState: 'complete', body: page.body, documentElement: page.documentElement,
     querySelector: sel => (sel === 'video' ? video : page.querySelector(sel)),
-    querySelectorAll: sel => page.querySelectorAll(sel),
+    // Every player on the page is followed, not only the first; this page has
+    // the one.
+    querySelectorAll: sel => (sel === 'video' ? (video ? [video] : []) : page.querySelectorAll(sel)),
     createElement: tag => page.createElement(tag),
     addEventListener() {},
 };
