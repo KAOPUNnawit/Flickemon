@@ -56,16 +56,11 @@ console.log('\n=== evolution line follows the path the game actually takes ===')
         `${line[0].evolvesAt}/${line[1].evolvesAt}`);
     check('final form has no threshold', line[2].evolvesAt === null, String(line[2].evolvesAt));
 
-    // Eevee branches eight ways but canEvolveAt takes the first, so the preview
-    // must promise Vaporeon rather than a menu the player never gets.
+    // Eevee branches eight ways, and every way is reachable: the preview has
+    // to offer all of them, since any of them is what the player may get.
     const eevee = cfg.getEvolutionLine(133);
-    check('Eevee line is the one the engine will pick',
-        eevee.map(e => e.species.name).join('>') === 'Eevee>Vaporeon',
-        eevee.map(e => e.species.name).join('>'));
-    const engineChoice = cfg.canEvolveAt(133, 16);
-    check('and it agrees with canEvolveAt', engineChoice.toId === eevee[1].species.id,
-        `engine=${engineChoice.toId} preview=${eevee[1].species.id}`);
     check('branch count recorded', eevee[0].branches === 8, String(eevee[0].branches));
+    check('and every one of them is on offer', cfg.evolutionChoices(133).length === 8);
 
     check('a non-evolving species yields a single step',
         cfg.getEvolutionLine(144).length === 1, String(cfg.getEvolutionLine(144).length));
@@ -100,8 +95,10 @@ console.log('\n=== detail panel ===');
     check('no branch note for a linear line', !html.includes('known evolutions'));
 
     const eevee = ui.renderStarterDetail(cfg.getSpeciesById(133));
-    check('branch note appears for Eevee', eevee.includes('8 known evolutions'), 'missing');
-    check('and says which one is taken', eevee.includes('Flickémon takes this one'));
+    check('Eevee shows all eight forms', cfg.evolutionChoices(133)
+        .every(e => eevee.includes(cfg.getSpriteUrl(e.toId))), 'missing a form');
+    check('and says the choice is the player\'s', /one of 8 forms at Lv\.16/.test(eevee)
+        && /Choose/.test(eevee) && !eevee.includes('Flickémon takes this one'));
 
     const pika = ui.renderStarterDetail(cfg.getSpeciesById(25));
     check('Pikachu still evolves', pika.includes('Becomes Raichu at Lv.36.'));

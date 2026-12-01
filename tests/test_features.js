@@ -406,17 +406,17 @@ const setDebt=(n)=>{ e.gameState.expDebtLedger={test:{owed:n,paid:0}}; e.gameSta
     check('and never a final form', middle[3]===0, `${(middle[3]*100).toFixed(1)}%`);
 
     const final=sample(6,N);            // Charizard
-    check('a fully evolved partner meets 50% first forms',
-          near(final[1],0.50), `${(final[1]*100).toFixed(1)}%`);
-    check('40% middle forms', near(final[2],0.40), `${(final[2]*100).toFixed(1)}%`);
-    check('10% final forms', near(final[3],0.10), `${(final[3]*100).toFixed(1)}%`);
+    check('a fully evolved partner meets 88% first forms',
+          near(final[1],0.88), `${(final[1]*100).toFixed(1)}%`);
+    check('10% middle forms', near(final[2],0.10,0.02), `${(final[2]*100).toFixed(1)}%`);
+    check('2% final forms', near(final[3],0.02,0.01) && final[3]>0, `${(final[3]*100).toFixed(1)}%`);
 
     // A two-stage line is finished at its second form, and gets the finished
     // partner's world -- the old "stage 3 unlocks at Lv.30" rule would have
-    // denied a Lv.20 Raticate the 10% this promises it.
+    // denied a Lv.20 Raticate the final forms this promises it.
     const rat=sample(20,N);             // Raticate: stage 2, but fully evolved
     check('a two-stage final form counts as fully evolved',
-          near(rat[3],0.10), `${(rat[3]*100).toFixed(1)}%`);
+          near(rat[3],0.02,0.01) && rat[3]>0, `${(rat[3]*100).toFixed(1)}%`);
     // And a species that never evolves at all is likewise "done".
     check('so does one that never evolves',
           cfg.encounterTierFor(128)===cfg.ENCOUNTER_TIERS.FINAL);

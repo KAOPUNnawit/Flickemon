@@ -94,9 +94,23 @@ const SHINY_CHANCE = 1 / 512;
 //
 // 1/32 is about one every 80 minutes with everything running, which stays
 // remarkable while still being a visible payoff for two expensive boosts.
-// The legendary roll has always had the equivalent cap, hardcoded as 0.5 in
-// rollWildPokemon; this is the same idea, written down.
+// MAX_LEGENDARY_CHANCE below is the same idea for legendaries.
 const MAX_SHINY_CHANCE = 1 / 32;
+
+// ─────────────────────── Legendary encounters ───────────────────────
+//
+// Only once the partner reaches LEGENDARY_MIN_LEVEL. This was 1/100, and with a
+// Legendary Radar (then x10) and a maxed shop boost (x5) the roll was capped at
+// one encounter in two. Battling the CPU made a radar easy to keep running,
+// and legendaries stopped being rare.
+//
+// At about 24 encounters an hour, 1/400 is one legendary encounter per ~17
+// hours of lectures, before the catch roll. A Legendary Radar makes it 1/100
+// (~4 hours). Every boost at once reaches the cap, 1/50 (~2 hours) -- the same
+// share of the wild a fully evolved Pokémon gets.
+const LEGENDARY_CHANCE = 1 / 400;
+const MAX_LEGENDARY_CHANCE = 1 / 50;
+const LEGENDARY_MIN_LEVEL = 40;
 
 // ─────────────────────── PVP victory rewards ───────────────────────
 //
@@ -173,6 +187,15 @@ const REWARDS = {
     SHINY: 'shiny',
 };
 
+const REWARD_EXP_MULTIPLIER = 2;
+// Base rates are 1/400 for a legendary (Lv40+) and 1/512 for a shiny. At
+// roughly 24 encounters an hour these turn "probably not today" into "likely
+// within a few hours", which is what makes the reward worth going back to the
+// lecture for. The legendary one was x10 until legendaries became too easy to
+// find; see LEGENDARY_CHANCE.
+const REWARD_LEGENDARY_MULTIPLIER = 4;
+const REWARD_SHINY_MULTIPLIER = 10;
+
 const REWARD_INFO = {
     [REWARDS.EXP]: {
         label: 'Double EXP',
@@ -181,24 +204,17 @@ const REWARD_INFO = {
     },
     [REWARDS.LEGENDARY]: {
         label: 'Legendary Radar',
-        detail: 'Legendary encounters become 10x more likely (Lv40+).',
+        detail: `Legendary encounters become ${REWARD_LEGENDARY_MULTIPLIER}x more likely (Lv${LEGENDARY_MIN_LEVEL}+).`,
         icon: '\u2726',
     },
     [REWARDS.SHINY]: {
         label: 'Shiny Charm',
-        detail: 'Shiny encounters become 10x more likely.',
+        detail: `Shiny encounters become ${REWARD_SHINY_MULTIPLIER}x more likely.`,
         // U+2727, not U+2728: the sparkles glyph carries emoji presentation and
         // rendered in full colour beside two monochrome stars.
         icon: '\u2727',
     },
 };
-
-const REWARD_EXP_MULTIPLIER = 2;
-// Base rates are 1% for a legendary (Lv40+) and 1/512 for a shiny. At roughly
-// 24 encounters an hour these turn "probably not today" into "likely within
-// the hour", which is what makes the reward worth going back to the lecture for.
-const REWARD_LEGENDARY_MULTIPLIER = 10;
-const REWARD_SHINY_MULTIPLIER = 10;
 
 // ────────────────────── PVP formats ──────────────────────
 //
@@ -516,14 +532,17 @@ const EVOLUTION_LEVELS = {
 // This replaced a flat 88/11/1 plus a "stage 3 locked until Lv.30" gate. The
 // gate was a blunt stand-in for the same idea and would now contradict it: a
 // two-stage line is fully evolved at Lv.20, and the table below promises that
-// partner its 10%.
+// partner its share of final forms.
+//
+// The finished table was 50/40/10 until evolved Pokémon turned up too often;
+// it is now 88/10/2, so a final form stays something to look up for.
 const ENCOUNTER_TIERS = { BASIC: 'basic', MIDDLE: 'middle', FINAL: 'final' };
 
 const ENCOUNTER_STAGE_WEIGHTS = {
     [ENCOUNTER_TIERS.BASIC]:  [{ stage: 1, weight: 1.00 }],
     [ENCOUNTER_TIERS.MIDDLE]: [{ stage: 1, weight: 0.90 }, { stage: 2, weight: 0.10 }],
-    [ENCOUNTER_TIERS.FINAL]:  [{ stage: 1, weight: 0.50 }, { stage: 2, weight: 0.40 },
-                               { stage: 3, weight: 0.10 }],
+    [ENCOUNTER_TIERS.FINAL]:  [{ stage: 1, weight: 0.88 }, { stage: 2, weight: 0.10 },
+                               { stage: 3, weight: 0.02 }],
 };
 
 /**
@@ -2573,19 +2592,52 @@ function getAllEvolutions(fromId) {
     return EVOLUTION_CHAINS.filter(e => e.fromId === fromId);
 }
 
-function canEvolveAt(fromId, level) {
-    const evolution = getEvolution(fromId);
-    if (evolution && level >= evolution.level) {
-        return evolution;
+// Species that offer every one of their evolutions, each individual picking
+// its own. Every other branching line still takes the first path in
+// EVOLUTION_CHAINS.
+const CHOOSABLE_EVOLUTIONS = new Set([133]);   // Eevee
+
+/** The forms a species can choose between: Eevee's eight, or none. */
+function evolutionChoices(speciesId) {
+    return CHOOSABLE_EVOLUTIONS.has(speciesId) ? getAllEvolutions(speciesId) : [];
+}
+
+/** A stable index from a string, so a default never changes between devices. */
+function stableIndex(text, n) {
+    let h = 2166136261;
+    for (const ch of String(text || '')) {
+        h ^= ch.charCodeAt(0);
+        h = Math.imul(h, 16777619);
     }
-    return null;
+    return (h >>> 0) % n;
 }
 
 /**
- * The chain a species will actually walk, in order, starting from `startId`.
- * Follows getEvolution (the same `find` the game uses), so a branching line
- * like Eevee's reports the single path the player will really get, with
- * `branches` recording how many alternatives exist at that step.
+ * Where this individual Pokémon evolves next, or undefined.
+ *
+ * An Eevee evolves into the form its trainer chose (`evolveInto`) or, until
+ * they choose, one picked from its instanceId. So not every Eevee becomes a
+ * Vaporeon, and two devices always agree on which form one will be.
+ */
+function evolutionFor(pokemon) {
+    if (!pokemon) return undefined;
+    const choices = evolutionChoices(pokemon.speciesId);
+    if (!choices.length) return getEvolution(pokemon.speciesId);
+    return choices.find(e => e.toId === pokemon.evolveInto)
+        || choices[stableIndex(pokemon.instanceId, choices.length)];
+}
+
+/** The evolution this Pokémon is due at its current level, or null. */
+function evolutionDue(pokemon) {
+    const evolution = evolutionFor(pokemon);
+    return evolution && pokemon.level >= evolution.level ? evolution : null;
+}
+
+/**
+ * The chain a species walks, in order, starting from `startId`. Follows
+ * getEvolution, the first path in EVOLUTION_CHAINS, with `branches` recording
+ * how many alternatives exist at that step. Eevee's eight are each reachable
+ * (see evolutionChoices); this still lists the first.
  *
  * Returns [{ species, evolvesAt, branches }]; `evolvesAt` is null on the final
  * form. The visited set guards against a malformed chain looping forever.
@@ -2918,8 +2970,9 @@ const SHOP_MAX_BOOST_TIER = 3;
  * EXP tops out at x2 because that is already what Double EXP is worth, and a
  * permanent version of the game's biggest reward is enough. Shiny and Legendary
  * top out at x5 because both are clamped downstream anyway (MAX_SHINY_CHANCE
- * and the 0.5 ceiling in rollWildPokemon), so a larger number here would only
- * be a number.
+ * and MAX_LEGENDARY_CHANCE), so a larger number here would only be a number.
+ * For legendaries the cap is now low enough that it, not the ladder, decides
+ * a maxed boost; a tier already bought keeps its number.
  */
 const SHOP_BOOST_MULTIPLIERS = {
     [REWARDS.EXP]:       [1, 1.25, 1.5, 2],
@@ -3029,6 +3082,9 @@ window.FlickemonConfig = {
     getBackSpriteUrl,
     getAssetUrl,
     SHINY_CHANCE,
+    LEGENDARY_CHANCE,
+    MAX_LEGENDARY_CHANCE,
+    LEGENDARY_MIN_LEVEL,
     rollShiny,
     BALANCE_REFERENCE,
     REWARD_DURATION_MS,
@@ -3144,7 +3200,9 @@ window.FlickemonConfig = {
     getSpeciesByStage,
     getEvolution,
     getAllEvolutions,
-    canEvolveAt,
+    evolutionChoices,
+    evolutionFor,
+    evolutionDue,
     getEvolutionLine,
     totalBaseStats,
 };

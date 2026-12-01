@@ -103,8 +103,10 @@ console.log('\n=== permanent boosts stack with the PVP ones ===');
         Math.min(cfg.MAX_SHINY_CHANCE,
                  cfg.SHINY_CHANCE * cfg.REWARD_SHINY_MULTIPLIER * e.shopShinyMultiplier())
         === cfg.MAX_SHINY_CHANCE);
-    check('legendary is clamped at 0.5',
-        Math.min(0.5, 0.01 * cfg.REWARD_LEGENDARY_MULTIPLIER * e.shopLegendaryMultiplier()) === 0.5);
+    check('legendary is clamped so a legendary stays rare',
+        Math.min(cfg.MAX_LEGENDARY_CHANCE,
+                 cfg.LEGENDARY_CHANCE * cfg.REWARD_LEGENDARY_MULTIPLIER * e.shopLegendaryMultiplier())
+        === cfg.MAX_LEGENDARY_CHANCE);
     check('a tier beyond the last is refused', cfg.nextBoostTier(cfg.SHOP_MAX_BOOST_TIER) === null);
 }
 

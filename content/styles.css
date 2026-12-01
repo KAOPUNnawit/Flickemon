@@ -809,6 +809,11 @@
     padding-bottom: 0.9rem;
 }
 .starter-evo-lvl { font-size: 0.6rem; font-weight: 800; letter-spacing: 0.04em; }
+/* Eevee: every form it can become, in place of a single line. */
+.starter-evo-forms { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.starter-evo-form { margin: 0; text-align: center; }
+.starter-evo-form img { width: 52px; height: 52px; object-fit: contain; image-rendering: pixelated; }
+.starter-evo-form figcaption { font-size: 0.6rem; font-weight: 700; color: var(--flick-text-muted); }
 .starter-evo-tick { font-size: 0.9rem; line-height: 1; }
 .starter-evo-note {
     margin: 0.6rem 0 0;
@@ -5689,3 +5694,31 @@ button.pvp-team-chip:hover { border-color: var(--flick-primary); }
 .bs-mark.mega { color: var(--flick-mega); }
 .bs-bench-mon.is-shiny { border-color: var(--flick-gold); }
 .bs-bench-mon.is-mega { border-color: var(--flick-mega); }
+
+/* ────────────────────────── Eevee's form ──────────────────────────
+   The party row's → button, and the picker it opens. */
+.row-btn.evolve-btn { width: auto; padding: 0 8px; font-size: 0.68rem; white-space: nowrap; }
+.evo-choice-overlay .flickemon-modal-container { height: auto; max-height: 90vh; max-width: 460px; }
+.evo-choice { display: flex; flex-direction: column; gap: 10px; color: var(--flick-text); }
+.evo-choice-lead, .evo-choice-note { margin: 0; font-size: 0.8rem; line-height: 1.45; }
+.evo-choice-note { color: var(--flick-text-muted); font-size: 0.72rem; }
+.evo-choice-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.evo-choice-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 6px 4px;
+    border: 2px solid var(--flick-border); border-radius: 10px;
+    background: var(--flick-card-bg); color: var(--flick-text);
+    font-family: inherit; cursor: pointer;
+}
+.evo-choice-btn:hover { border-color: var(--accent, var(--flick-primary)); }
+.evo-choice-btn.on {
+    border-color: var(--accent, var(--flick-primary));
+    background: color-mix(in srgb, var(--accent, var(--flick-primary)) 14%, var(--flick-card-bg));
+}
+.evo-choice-btn img { width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; }
+.evo-choice-name { font-size: 0.72rem; font-weight: 800; }
+.evo-choice-types { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+.evo-choice-types .type-badge { margin: 0; font-size: 0.55rem; padding: 0 0.35rem; }
+@media (max-width: 420px) {
+    .evo-choice-grid, .starter-evo-forms { grid-template-columns: repeat(2, 1fr); }
+}

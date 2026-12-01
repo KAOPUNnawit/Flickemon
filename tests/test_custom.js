@@ -146,7 +146,8 @@ check('a custom with no evolvesTo is fully evolved', cfg.isFullyEvolved(moss.id)
 check('one with it is not', !cfg.isFullyEvolved(ember.id));
 check('the target resolves by key', cfg.getEvolution(ember.id).toId === elder.id);
 check('at the level asked for', cfg.getEvolution(ember.id).level === 22);
-check('canEvolveAt agrees', !!cfg.canEvolveAt(ember.id, 22) && !cfg.canEvolveAt(ember.id, 21));
+check('evolutionDue agrees', !!cfg.evolutionDue({ speciesId: ember.id, level: 22, instanceId: 'c1' })
+      && !cfg.evolutionDue({ speciesId: ember.id, level: 21, instanceId: 'c1' }));
 check('the line walks through', cfg.finalFormOf(ember.id) === elder.id);
 check('getAllEvolutions reports the one branch', cfg.getAllEvolutions(ember.id).length === 1);
 check('and none for a final custom', cfg.getAllEvolutions(moss.id).length === 0);
