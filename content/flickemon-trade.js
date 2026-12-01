@@ -75,8 +75,11 @@ class FlickemonTrade {
 
         const status = await this.engine.pvpMyCode();
         if (!status || !status.signedIn) {
-            return this.notice('SIGN IN TO TRADE',
-                'Trading needs an account so trainers can find each other.');
+            return this.ui.renderSignInNeeded(modal.body, {
+                title: 'SIGN IN TO TRADE',
+                sub: 'Trading needs an account so trainers can find each other.',
+                onSignedIn: async () => { await this.leave(); await this.open(); },
+            });
         }
 
         const tradable = this.engine.tradableParty();

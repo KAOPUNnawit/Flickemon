@@ -95,18 +95,6 @@ function signInFailure(reason) {
     );
 }
 
-/**
- * Same person? Case and space only.
- *
- * Gmail's dot-and-plus aliasing is deliberately NOT normalised away: faculty
- * Workspace domains do not apply those rules, and quietly treating two distinct
- * addresses as one is the wrong failure for a guard about who is who.
- */
-function sameAddress(a, b) {
-    if (typeof a !== 'string' || typeof b !== 'string') return false;
-    return a.trim().toLowerCase() === b.trim().toLowerCase();
-}
-
 function randomState() {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
@@ -114,24 +102,10 @@ function randomState() {
 }
 
 /**
- * How long a sign-in with no window may take. Google's silent answer is a
- * couple of redirects; a page that would need a person is given up on.
+ * Asks Google for an OAuth access token. `prompt` is passed through:
+ * 'select_account' opens the account chooser.
  */
-const SILENT_TIMEOUT_MS = 10000;
-
-/**
- * Asks Google for an OAuth access token.
- *
- * `prompt` is passed through: 'select_account' opens the account chooser,
- * 'none' asks for an answer without any page at all. `interactive: false`
- * opens no window, and fails rather than show one.
- *
- * Without a prompt and with a `loginHint`, Google goes straight to that one
- * account -- its consent page, its password page, or nothing at all if it is
- * signed in and has already said yes. See signIn for why that, and not the
- * chooser, is now the default.
- */
-function launchGoogleAuth({ prompt, loginHint, interactive = true } = {}) {
+function launchGoogleAuth({ prompt } = {}) {
     const state = randomState();
     const redirectUri = chrome.identity.getRedirectURL();
 
@@ -145,13 +119,6 @@ function launchGoogleAuth({ prompt, loginHint, interactive = true } = {}) {
     });
     if (prompt) params.set('prompt', prompt);
 
-    // The Flick account. Without a prompt it is where Google goes directly;
-    // with the chooser it is the one pre-selected in a list that, on a library
-    // PC, holds every account the machine has ever used. Either way it is a
-    // HINT ONLY -- the address Google returns is checked in signIn() below, and
-    // that check is what actually holds.
-    if (loginHint) params.set('login_hint', loginHint);
-
     // Domain hint: pre-filters the chooser when exactly one domain is allowed.
     // It is only a hint — Google does not enforce it, so the real checks in
     // signIn() and firestore.rules still do the work.
@@ -159,16 +126,8 @@ function launchGoogleAuth({ prompt, loginHint, interactive = true } = {}) {
 
     const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString();
 
-    // A silent attempt may pass through a page or two of Google's own redirects
-    // before it lands, so it is not abandoned at the first page load.
-    const details = interactive ? { url, interactive: true } : {
-        url, interactive: false,
-        abortOnLoadForNonInteractive: false,
-        timeoutMsForNonInteractive: SILENT_TIMEOUT_MS,
-    };
-
     return new Promise((resolve, reject) => {
-        const start = (d) => chrome.identity.launchWebAuthFlow(d, (responseUrl) => {
+        chrome.identity.launchWebAuthFlow({ url, interactive: true }, (responseUrl) => {
             if (chrome.runtime.lastError || !responseUrl) {
                 const reason = chrome.runtime.lastError?.message || 'Sign-in was cancelled.';
                 reject(signInFailure(reason.endsWith('.') ? reason : reason + '.'));
@@ -190,14 +149,6 @@ function launchGoogleAuth({ prompt, loginHint, interactive = true } = {}) {
             if (!token) return reject(new Error('Google returned no access token'));
             resolve(token);
         });
-        try {
-            start(details);
-        } catch (err) {
-            // A Chrome too old for the two silent options refuses the object
-            // outright. Without them a silent attempt just gives up sooner.
-            if (interactive) throw err;
-            start({ url, interactive: false });
-        }
     });
 }
 
@@ -261,35 +212,18 @@ async function refreshIdToken(auth) {
 /**
  * Interactive sign-in. Only call in response to a user gesture — Chrome
  * suppresses the account chooser otherwise.
+ *
+ * Every sign-in opens Google's account chooser. Flickémon is meant for a
+ * student's own computer, where Chrome is often signed in to several Google
+ * accounts at once -- a personal one and a faculty one, or two faculty ones --
+ * and the student is the only one who knows which holds their save. Without the
+ * chooser Google silently picks whichever account it likes best.
  */
-export async function signIn({ prompt, requireEmail = null, silent = false } = {}) {
+export async function signIn({ prompt } = {}) {
     if (!isConfigured()) throw new Error('Cloud sync is not configured yet (see SETUP-SYNC.md)');
 
-    const googleToken = await requestGoogleToken({ prompt, requireEmail, silent });
+    const googleToken = await launchGoogleAuth({ prompt: prompt || 'select_account' });
     const auth = await exchangeForFirebase(googleToken);
-
-    // Shared-machine binding: the Google account must be the one already signed
-    // in to Flick on this computer.
-    //
-    // A faculty library PC has a dozen Google accounts live in one Chrome
-    // profile, and every one of them is @docchula.com -- so the domain check
-    // below waves them all through, and firestore.rules cannot help either,
-    // because a Firebase token says nothing about a Flick session. Without this
-    // a student can sign in as whoever Chrome happened to offer first, and that
-    // account then collects their study time.
-    //
-    // Checked AFTER the exchange, on the address Google itself returned, rather
-    // than trusting the login_hint we asked for: the hint is advisory and the
-    // student can pick past it. Nothing is persisted before it passes.
-    if (requireEmail && !sameAddress(auth.email, requireEmail)) {
-        await clearAuth();
-        throw new Error(
-            `Flick is signed in as ${requireEmail}, so Flickémon has to use that ` +
-            `account too — you picked ${auth.email || 'a different account'}. ` +
-            `Choose ${requireEmail} in Google's list, or sign in to Flick as ` +
-            `yourself first.`
-        );
-    }
 
     // Only permitted domains may hold a save. Reject before persisting anything.
     // The student can retry immediately with a different account, because every
@@ -304,40 +238,6 @@ export async function signIn({ prompt, requireEmail = null, silent = false } = {
 
     await writeAuth({ ...auth, googleToken });
     return { uid: auth.uid, email: auth.email };
-}
-
-/**
- * Which way to ask Google, in order.
- *
- * When Flick's account is known -- and sign-in is refused when it is not -- the
- * question is not "which account?", it is "may we have THIS one?", and the
- * chooser was the wrong way to ask it. On a library PC it lists a dozen
- * @docchula.com accounts; the right one is rarely first, the wrong pick is
- * refused afterwards, and a student can go round that loop until they give up.
- * So:
- *
- *   1. Silently, for exactly that account: no window at all. Anyone signed in
- *      to Google as the Flick account who has used Flickémon before is simply
- *      signed in.
- *   2. Interactively, but pointed at that account rather than at a list:
- *      Google shows its password or consent page for it, or nothing if it can.
- *
- * An explicit prompt -- "Use a different Google account" -- still opens the
- * chooser, and with no Flick account to aim at, so does a plain sign-in.
- */
-async function requestGoogleToken({ prompt, requireEmail, silent }) {
-    if (silent) {
-        if (!requireEmail) throw new Error('A silent sign-in needs the Flick account to ask for.');
-        return await launchGoogleAuth({ prompt: 'none', loginHint: requireEmail, interactive: false });
-    }
-    if (prompt) return await launchGoogleAuth({ prompt, loginHint: requireEmail });
-    if (!requireEmail) return await launchGoogleAuth({ prompt: 'select_account' });
-
-    try {
-        return await launchGoogleAuth({ prompt: 'none', loginHint: requireEmail, interactive: false });
-    } catch {
-        return await launchGoogleAuth({ loginHint: requireEmail });
-    }
 }
 
 /**

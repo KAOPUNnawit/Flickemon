@@ -32,5 +32,6 @@ has_java || {
     exit 1
 }
 
+# The rules on their own, then the extension's own requests against them.
 exec firebase emulators:exec --only firestore --project flickemon-rules-test \
-    'node tests/test_rules.mjs && node tests/test_social_e2e.mjs'
+    'node tests/test_rules.mjs && node tests/test_social_e2e.mjs && node tests/test_delete_e2e.mjs'

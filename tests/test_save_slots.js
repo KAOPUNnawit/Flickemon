@@ -22,7 +22,7 @@ global.chrome = {
         },
         onChanged: { addListener: () => {} },
     },
-    runtime: { sendMessage: async () => null },
+    runtime: { id: 'test-extension', sendMessage: async () => null },
 };
 global.document = { visibilityState: 'visible', addEventListener: () => {} };
 global.setTimeout = f => { f(); return 0; }; global.clearTimeout = () => {}; global.setInterval = () => 0;
@@ -61,6 +61,10 @@ e.sendToWorker = async msg => {
         default: return { ok: true };
     }
 };
+
+// Lecture keys as the engine writes them; anything else is an old-format key,
+// dropped on load. See isFlickKey.
+const LEC_A = 'k00000000000a', LEC_B = 'k00000000000b';
 
 /** A started game, as the engine would hold it. */
 const game = (speciesId, level, extra = {}) => e.normalizeState({
@@ -102,9 +106,9 @@ const reset = async () => {
     console.log('\n=== switching slots keeps the games apart ===');
     {
         await reset();
-        e.gameState = game(4, 12, { flickSeen: { lecA: 600, lecB: 100 }, flickLocalMinutes: 7 });
+        e.gameState = game(4, 12, { flickSeen: { [LEC_A]: 600, [LEC_B]: 100 }, flickLocalMinutes: 7 });
         e.writeLocal();
-        store[e.slotStorageKey(3)] = game(7, 20, { flickSeen: { lecB: 900 } });
+        store[e.slotStorageKey(3)] = game(7, 20, { flickSeen: { [LEC_B]: 900 } });
 
         await e.switchSlot(2);
         check('an empty slot starts a new game', e.activeSlot === 2 && !e.gameState.hasStarted);
@@ -113,20 +117,20 @@ const reset = async () => {
             store[e.STORAGE_KEY] && store[e.STORAGE_KEY].party[0].speciesId === 4);
         check('it belongs to the same student', e.gameState.ownerUid === ME);
         check('what Flick has seen comes along -- nothing is paid twice',
-            e.gameState.flickSeen.lecA === 600 && e.gameState.flickLocalMinutes === 7,
+            e.gameState.flickSeen[LEC_A] === 600 && e.gameState.flickLocalMinutes === 7,
             JSON.stringify(e.gameState.flickSeen));
 
         await e.switchSlot(3);
         check('a slot with a game loads it', e.gameState.party[0].speciesId === 7);
         check('the furthest mark of the two is kept',
-            e.gameState.flickSeen.lecB === 900 && e.gameState.flickSeen.lecA === 600,
+            e.gameState.flickSeen[LEC_B] === 900 && e.gameState.flickSeen[LEC_A] === 600,
             JSON.stringify(e.gameState.flickSeen));
 
         await e.switchSlot(1);
         check('and switching back finds the first game where it was',
             e.gameState.party[0].speciesId === 4 && e.activeSlot === 1);
         check('but with the marks it now has to honour',
-            e.gameState.flickSeen.lecB === 900, JSON.stringify(e.gameState.flickSeen));
+            e.gameState.flickSeen[LEC_B] === 900, JSON.stringify(e.gameState.flickSeen));
 
         sent = [];
         await e.switchSlot(5);
@@ -172,7 +176,7 @@ const reset = async () => {
         // The admin reset that undid itself: the merge only ever adds, so the
         // next pull put every Pokémon back.
         await reset();
-        e.gameState = game(4, 12, { saveGeneration: 'old-run', flickSeen: { lecA: 300 } });
+        e.gameState = game(4, 12, { saveGeneration: 'old-run', flickSeen: { [LEC_A]: 300 } });
         e.writeLocal();
         cloud[1] = { generation: 'new-run', wiped: true };
         await e.pullFromCloud();
@@ -180,7 +184,7 @@ const reset = async () => {
             JSON.stringify(e.gameState.party));
         check('and this device joins the new one', e.gameState.saveGeneration === 'new-run');
         check('the owner and what Flick has seen stay',
-            e.gameState.ownerUid === ME && e.gameState.flickSeen.lecA === 300);
+            e.gameState.ownerUid === ME && e.gameState.flickSeen[LEC_A] === 300);
         check('the emptied slot is what is on disk', store[e.STORAGE_KEY] && !store[e.STORAGE_KEY].hasStarted);
         const backup = await e.peekBackup();
         check('a snapshot of the deleted run is kept', backup && backup.state.party[0].speciesId === 4);
@@ -208,6 +212,28 @@ const reset = async () => {
         check('a refusal says so', refused && /not an administrator/.test(refused), String(refused));
         check('and nothing local is touched', e.gameState.hasStarted && e.gameState.party.length === 1);
 
+        // These all used to read "Sign in first", whatever had gone wrong.
+        wipeAnswer = { ok: false, error: 'Could not delete the save: boom (400)' };
+        const thrown = await e.adminDeleteSlot(1).then(() => null, err => err.message);
+        check('a worker error is shown as itself, not as "sign in"',
+            thrown && /boom \(400\)/.test(thrown) && !/Sign in/.test(thrown), String(thrown));
+
+        wipeAnswer = { signedIn: false, ok: false };
+        const signedOut = await e.adminDeleteSlot(1).then(() => null, err => err.message);
+        check('only a real sign-out asks to sign in', signedOut && /Sign in first/.test(signedOut), String(signedOut));
+
+        const realSend = e.sendToWorker;
+        e.sendToWorker = async msg => (msg.type === 'CLOUD_WIPE_SLOT' ? null : realSend(msg));
+        const unreachable = await e.adminDeleteSlot(1).then(() => null, err => err.message);
+        check('an unreachable worker says so', unreachable && /background service/.test(unreachable), String(unreachable));
+        const savedId = chrome.runtime.id;
+        chrome.runtime.id = undefined;
+        const cutOff = await e.adminDeleteSlot(1).then(() => null, err => err && err.code);
+        chrome.runtime.id = savedId;
+        e.sendToWorker = realSend;
+        check('a page cut off by an extension reload asks for a reload', cutOff === 'reload-page', String(cutOff));
+        check('and none of them touch the save', e.gameState.hasStarted && e.gameState.party.length === 1);
+
         wipeAnswer = null;
         await e.adminDeleteSlot(1);
         check('an admin deletes the slot being played', !e.gameState.hasStarted);
@@ -219,8 +245,12 @@ const reset = async () => {
         e.gameState = game(4, 12);
         store[e.slotStorageKey(4)] = game(150, 70);
         await e.adminDeleteSlot(4);
-        check('or another slot, whose copy leaves this device',
-            !(e.slotStorageKey(4) in store) && e.gameState.hasStarted);
+        // Emptied under the new run rather than removed, so a tab with that slot
+        // on screen finds a run that is not its own instead of an empty key.
+        const left = store[e.slotStorageKey(4)];
+        check('or another slot, whose copy on this device is emptied under the new run',
+            left && !left.hasStarted && left.saveGeneration === 'gen-wiped' && e.gameState.hasStarted,
+            JSON.stringify(left && { started: left.hasStarted, gen: left.saveGeneration }));
         const backup = await e.peekBackup();
         check('kept as the snapshot', backup && backup.state.party[0].speciesId === 150);
 

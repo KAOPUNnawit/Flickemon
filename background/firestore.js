@@ -277,29 +277,37 @@ function summarize(slot, doc) {
 /**
  * Every slot, summarised, without downloading a single save.
  *
- * Two requests and at most six billed reads: slot 1 by itself, and slots 2-6
- * in one listing. Both are field-masked, so the blob -- ~39 KiB each -- never
- * travels. Only the save screen calls this.
+ * One request and six billed reads: the six slot documents by name, in one
+ * batch get, field-masked so the blob -- ~39 KiB each -- never travels. Only
+ * the save screen calls this.
+ *
+ * By name, not by listing saves/{uid}/slots. The rules check a slot's number
+ * (`slot in ['2', ... '6']`), which a listing does not have, so Firestore
+ * refused every listing -- and the save screen, finding the cloud unreadable,
+ * showed only what this device had. A slot deleted on another computer still
+ * showed its game here. A batch get is checked as six ordinary reads, which
+ * the rules already allow.
  */
 export async function listSlots() {
     const auth = await getIdToken();
     if (!auth) return { signedIn: false, slots: [] };
 
-    const mask = SUMMARY_FIELDS.map(f => `mask.fieldPaths=${f}`).join('&');
-    const headers = { Authorization: `Bearer ${auth.idToken}` };
-    const [first, rest] = await Promise.all([
-        fetch(`${docUrl(auth.uid, 1)}?${mask}`, { headers }),
-        fetch(`${BASE()}/${SAVES_COLLECTION}/${auth.uid}/slots?pageSize=${SLOT_COUNT}&${mask}`,
-              { headers }),
-    ]);
-    if (!first.ok && first.status !== 404) throw httpError('Could not list saves', first.status);
-    if (!rest.ok && rest.status !== 404) throw httpError('Could not list saves', rest.status);
+    const names = [];
+    for (let n = 1; n <= SLOT_COUNT; n++) names.push(docName(auth.uid, n));
+    const res = await fetch(`${BASE()}:batchGet`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${auth.idToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documents: names, mask: { fieldPaths: SUMMARY_FIELDS } }),
+    });
+    if (!res.ok) throw httpError('Could not list saves', res.status);
 
-    const docs = { 1: first.ok ? await first.json() : null };
-    const listing = rest.ok ? await rest.json().catch(() => ({})) : {};
-    for (const doc of listing.documents || []) {
-        const n = validSlot(String(doc.name || '').split('/').pop());
-        if (n && n !== 1) docs[n] = doc;
+    // An array with one entry per name: `found` with the document, or `missing`.
+    const parts = await res.json().catch(() => []);
+    const docs = {};
+    for (const part of Array.isArray(parts) ? parts : []) {
+        const doc = part && part.found;
+        const n = doc ? names.indexOf(doc.name) + 1 : 0;
+        if (n >= 1) docs[n] = doc;
     }
 
     const slots = [];
@@ -376,7 +384,12 @@ export async function wipeSlot({ slot: rawSlot } = {}) {
         }),
     });
     if (res.status === 403) return { signedIn: true, ok: false, reason: 'forbidden' };
-    if (!res.ok) throw httpError('Could not delete the save', res.status);
+    if (!res.ok) {
+        // Firestore says why in the body; the status alone left an admin
+        // with nothing to act on.
+        const detail = await res.json().then(b => b?.error?.message || '', () => '');
+        throw httpError(`Could not delete the save${detail ? `: ${detail}` : ''}`, res.status);
+    }
     const out = await res.json().catch(() => null);
     return { signedIn: true, ok: true, slot, generation, serverAt: out?.commitTime || null };
 }

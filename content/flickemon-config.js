@@ -78,8 +78,8 @@ function getBackSpriteUrl(pokemonId, shiny = false) {
 // The games use 1/4096 (1/8192 before Gen 6). At roughly one encounter per
 // 2.5 minutes of lecture that would be one shiny per ~170 hours of watching —
 // past the point where any student would ever see one, which makes the whole
-// feature invisible. 1/512 puts one at around 21 hours, so it lands in the
-// same range as a full three-stage evolution (~19h) and stays a genuine event.
+// feature invisible. 1/512 puts one at around 21 hours, so it lands inside a
+// full three-stage evolution (~50h in capture mode) and stays a genuine event.
 // Change this one number for a stricter rate.
 const SHINY_CHANCE = 1 / 512;
 
@@ -141,15 +141,15 @@ const PVP_LOSS_LOCKOUT_MS = 30 * 60 * 1000;
 // The in-game guide quotes these, so they must not drift. tests/test_guide.js
 // re-runs the simulation and fails if any figure moves more than 15%.
 const BALANCE_REFERENCE = {
-    // Level 36 — a three-stage line fully evolved.
+    // Level 36 — a three-stage line fully evolved. Measured 51.4 and 27.5.
     //
-    // Rounded to 20 from a measured 18.6, deliberately: one block of a medical
-    // subject runs to roughly 20 hours of recordings, so "one fully evolved
-    // Pokémon per block" is a unit a student already thinks in. The test
-    // tolerance is 15%, which this sits well inside.
-    fullyEvolvedHours: { capture: 20, exp: 10 },
-    // Level 100, the ceiling.
-    maxLevelHours: { capture: 151, exp: 78 },
+    // A partner fully evolved is meant to be a term's work, not a block's:
+    // about fifty hours in capture mode, or two and a half blocks of a medical
+    // subject, and 25-30 in EXP mode. Rounded for the guide; the test tolerance
+    // is 15%, which both sit well inside.
+    fullyEvolvedHours: { capture: 50, exp: 28 },
+    // Level 100, the ceiling. Measured 410 and 220.
+    maxLevelHours: { capture: 410, exp: 220 },
     // Time to defeat one wild Pokémon, whatever its level.
     battleMinutes: 2.5,
     // Poké Dollars earned per hour of watching, measured the same way — by
@@ -319,16 +319,15 @@ const EXP_PER_MINUTE = 30;
 //   capture — the defeated Pokémon joins the party and the Pokédex, EXP x1
 //   exp     — no capture (seen only), EXP x6
 //
-// Measured against the corrected escape reward below: capture x6 reaches level
-// 36 in ~18.6h, EXP x12 in ~9.7h — a 1.9x gap. Deliberately not wider: the
-// player gives up Pokédex progress across all 1025 species, and a 4-5x gap
-// would make capture mode strictly the worse choice rather than a real decision.
+// Measured against the escape reward below: capture x2 reaches level 36 in
+// ~51h, EXP x4 in ~27.5h — a 1.9x gap. Deliberately not wider: the player
+// gives up Pokédex progress across all 1025 species, and a 4-5x gap would make
+// capture mode strictly the worse choice rather than a real decision.
 //
-// These are x6/x12 rather than x1/x6 because escapes no longer pay x10. When
-// losing supplied 86% of all EXP, a x1 win bonus still levelled in ~19h; with
-// that removed, x1 would take ~90h.
-const BATTLE_WIN_EXP_BONUS = 6;
-const EXP_MODE_WIN_EXP_BONUS = 12;
+// x6/x12 levelled a partner to its final form in ~19h and ~10h, which spent a
+// whole evolution line inside a single block of lectures.
+const BATTLE_WIN_EXP_BONUS = 2;
+const EXP_MODE_WIN_EXP_BONUS = 4;
 
 // Consolation EXP when a fight is abandoned, as a multiple of the wild level.
 // MUST stay below the win bonuses, or losing pays better than winning. This was
@@ -412,6 +411,26 @@ const FLICK_UNIDENTIFIED_SETTLE_MS = 3 * 60 * 1000;
 // reading. One settles the next time its course is read, so this is only
 // reached by playing many lectures in courses that are then never opened.
 const FLICK_MAX_PLAYED_HERE = 64;
+
+// How long a rise must sit still on the page before it is paid. A lecture
+// still moving is being played somewhere right now -- possibly on another
+// computer that also runs Flickémon, which pays it live and pushes what it
+// watched only when the student stops. Flick posts every 20 seconds while a
+// lecture plays and the page re-polls every 60, so a minute and a half without
+// movement means nobody is playing it. See FlickemonEngine.flickHold.
+const FLICK_STABLE_MS = 90 * 1000;
+
+// And how long after it stopped the cloud must be asked, for another computer
+// that played it to have pushed: fifteen seconds after its player stops, or a
+// minute after its previous push. See notePlaybackStopped.
+const FLICK_PUSH_GRACE_MS = 75 * 1000;
+
+// How long this device's player must have been still before what it played is
+// let go of, even when the page looks caught up. Flick shows a pause's final
+// post within a second over its websocket, or at its next 60-second poll when
+// the socket has dropped; until then the page can only look caught up by
+// rounding. See settleFlickReading.
+const FLICK_LET_GO_QUIET_MS = 90 * 1000;
 
 // ── Capture ──
 //
@@ -3087,6 +3106,9 @@ window.FlickemonConfig = {
     FLICK_DAILY_CAP_MINUTES,
     FLICK_UNIDENTIFIED_SETTLE_MS,
     FLICK_MAX_PLAYED_HERE,
+    FLICK_STABLE_MS,
+    FLICK_PUSH_GRACE_MS,
+    FLICK_LET_GO_QUIET_MS,
     INSTANT_CAPTURE_EXP_DEBT,
     EXP_DEBT_MAX,
     BATTLE_MODES,

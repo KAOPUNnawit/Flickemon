@@ -1876,16 +1876,6 @@
 }
 .signin-gate-error.visible { display: block; }
 
-/* Which account it has to be, said before the button rather than after a refusal. */
-.signin-gate-account {
-    display: none;
-    margin: 0 auto 1rem auto;
-    max-width: 22rem;
-    font-size: 0.8rem;
-    color: var(--flick-text-muted);
-}
-.signin-gate-account.visible { display: block; }
-
 /* Offered alongside the retry once an attempt fails: the account Google reuses
    silently is very often the wrong one, and the failure names it. */
 .signin-gate-switch {
@@ -2007,18 +1997,38 @@
 
 /* ────────────────────────── Party Tab ────────────────────────── */
 
-.party-team-summary {
+/* Each role has one colour, used by its card in the key, its button on every
+   row, and the row's border -- so the three can be told apart at a glance. */
+.role-partner { --role: var(--flick-primary); }
+.role-team    { --role: var(--flick-success); }
+.role-fav     { --role: var(--flick-gold); }
+
+/* What Partner, Team and Favourite each mean, above the list. */
+.party-key {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.party-key-item {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 10px 14px;
-    margin-bottom: 10px;
+    gap: 3px;
+    padding: 8px 10px;
     border-radius: 8px;
-    background: rgba(var(--flick-primary-rgb), 0.08);
     border: 1px solid var(--flick-border);
+    border-top: 3px solid var(--role);
+    background: var(--flick-fill-subtle);
 }
-.party-team-summary strong { font-size: 0.9rem; color: var(--flick-primary); }
-.party-team-summary span { font-size: 0.72rem; color: var(--flick-text-muted); }
+.party-key-title {
+    display: flex; align-items: center; gap: 5px;
+    font-size: 0.8rem; font-weight: 800; color: var(--flick-text);
+}
+.party-key-title > span { color: var(--role); }
+.party-key-text { font-size: 0.72rem; line-height: 1.35; color: var(--flick-text-muted); }
+@media (max-width: 460px) {
+    .party-key { grid-template-columns: 1fr; }
+}
 
 .party-list {
     display: flex;
@@ -2028,27 +2038,56 @@
 
 .party-row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 10px;
     padding: 8px 10px;
     border-radius: 10px;
     border: 2px solid transparent;
     background: var(--flick-card-bg);
-    cursor: pointer;
-    transition: border-color 0.15s, background 0.15s, transform 0.15s;
+    transition: border-color 0.15s, background 0.15s;
 }
-.party-row:hover { transform: translateX(2px); border-color: var(--flick-border); }
 
-/* Active partner: the strongest signal in the list. */
+/* Partner: the strongest signal in the list. */
 .party-row.is-active {
     border-color: var(--flick-primary);
     background: rgba(var(--flick-primary-rgb), 0.10);
-    cursor: default;
 }
-.party-row.is-active:hover { transform: none; }
 
 /* On the team but not the partner: present, but clearly secondary. */
-.party-row.on-team:not(.is-active) { border-color: rgba(var(--flick-primary-rgb), 0.35); }
+.party-row.on-team:not(.is-active) { border-color: color-mix(in srgb, var(--flick-success) 45%, transparent); }
+
+.party-row-main { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.party-row-top { display: flex; align-items: flex-start; gap: 8px; }
+
+/* Partner, Team, Favourite: named, never icon-only. Off, a button says what
+   pressing it does; on, it says what the Pokémon already is, in its role's
+   colour. */
+.party-row-roles { display: flex; flex-wrap: wrap; gap: 4px; }
+.role-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    min-height: 26px; padding: 2px 10px;
+    border-radius: 13px; border: 1px solid var(--flick-border);
+    background: var(--flick-card-bg); color: var(--flick-text-muted);
+    font: inherit; font-size: 0.72rem; font-weight: 700; line-height: 1.2;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.role-btn .role-icon { color: var(--role); font-size: 0.85rem; }
+/* ⚔ draws thin and small in most fonts, and read as an ×. */
+.role-partner .role-icon, .party-key-item.role-partner .party-key-title > span { font-size: 1.1rem; line-height: 1; }
+.role-btn:hover:not(:disabled) { border-color: var(--role); color: var(--flick-text); }
+.role-btn:focus-visible { outline: 2px solid var(--role); outline-offset: 1px; }
+.role-btn.on {
+    border-color: var(--role);
+    color: var(--flick-text);
+    background: color-mix(in srgb, var(--role) 14%, transparent);
+}
+.role-btn.partner-btn.on { background: var(--role); color: var(--flick-on-primary); }
+.role-btn.partner-btn.on .role-icon { color: inherit; }
+/* A role it already holds for good (the partner is always on the team) is
+   shown, not offered: full colour, no pointer. */
+.role-btn.on:disabled { cursor: default; }
+.role-btn:disabled:not(.on) { opacity: 0.5; cursor: default; }
 
 .party-row-sprite { width: 64px; height: 64px; image-rendering: pixelated; flex-shrink: 0; }
 /* Ordinal on a species you own more than one of — two rows reading
@@ -2207,8 +2246,6 @@
     font-size: 0.6rem; font-weight: 800; letter-spacing: 0.04em;
     padding: 1px 6px; border-radius: 10px; text-transform: uppercase;
 }
-.badge-active { background: var(--flick-primary); color: var(--flick-on-primary); }
-.badge-team { background: transparent; color: var(--flick-primary); border: 1px solid var(--flick-primary); }
 
 .party-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
 .row-btn {
@@ -2221,11 +2258,6 @@
 }
 .row-btn:hover:not(:disabled) { border-color: var(--flick-primary); color: var(--flick-primary); }
 .row-btn:disabled { opacity: 0.35; cursor: default; }
-.fav-btn.on { color: var(--flick-gold); border-color: var(--flick-gold); background: color-mix(in srgb, var(--flick-gold) 12%, transparent); }
-.team-btn.on { color: var(--flick-primary); border-color: var(--flick-primary); background: rgba(var(--flick-primary-rgb), 0.10); }
-
-/* Active-partner button in the party list */
-.partner-btn.on { color: var(--flick-primary); border-color: var(--flick-primary); background: rgba(var(--flick-primary-rgb), 0.10); }
 
 /* Keep the widget above any sticky/overlaying player chrome on the host page. */
 .flickemon-widget-card { position: relative; z-index: 2; }
@@ -2435,6 +2467,11 @@
 
 .pvp-error { display: none; margin-top: 0.75rem; font-size: 0.78rem; font-weight: 700; color: var(--flick-danger); }
 .pvp-error.visible { display: block; }
+
+/* A menu that needs an account, shown to someone who is not signed in. */
+.signin-needed .signin-needed-btn { margin-top: 1rem; }
+.signin-needed .signin-needed-btn:disabled { opacity: 0.6; cursor: default; transform: none; }
+.signin-needed .signin-needed-note { margin-top: 1rem; font-size: 0.72rem; opacity: 0.8; }
 
 /* Field */
 .pvp-field {
@@ -4522,6 +4559,21 @@
 .flick-credit.is-return { border-left-width: 4px; padding: 12px 16px; }
 .flick-credit-line { color: var(--flick-text); }
 .flick-credit.is-return .flick-credit-text { gap: 3px; }
+
+/* A page the extension was reloaded or updated under: nothing on it is saved
+ * until it is reloaded, and that is worth a notice that stays. */
+.flick-credit.flick-reload-notice { border-left-color: var(--flick-danger); }
+.flick-reload-notice .flick-credit-mark { color: var(--flick-danger); font-weight: 800; }
+.flick-reload-notice .flick-credit-text { flex: 1; }
+.flick-reload-btn {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 6px;
+    background: var(--flick-danger);
+    color: var(--flick-on-semantic);
+    font-weight: 700;
+    cursor: pointer;
+}
 
 /* ── Return from Studying Elsewhere Modal ── */
 

@@ -33,8 +33,8 @@ function rng(seed) {
 }
 
 /** A laptop with the extension, a game started, and Flick's clock running. */
-async function start({ tabs = 1, phone = false } = {}) {
-    const w = new World();
+async function start({ tabs = 1, phone = false, course, videojs } = {}) {
+    const w = new World({ course, videojs });
     const laptop = w.device('laptop');
     const first = await laptop.openTab();
     await first.engine.chooseStarter(1);
@@ -165,7 +165,7 @@ console.log('\n=== a phone session is paid once, however many tabs are open ==='
 }
 
 console.log('\n=== seeded fuzz: random studying across tabs pays nothing ===');
-{
+for (const videojs of [8, 10]) {
     // Opening, playing, pausing, skipping and dragging -- some of it while a
     // lecture is still loading -- speed changes, and tabs opened, closed and
     // reloaded, in every order. None of it is another device.
@@ -173,7 +173,7 @@ console.log('\n=== seeded fuzz: random studying across tabs pays nothing ===');
     for (const seed of [1056, 1084, 5009, 5114]) {
         const r = rng(seed);
         const pick = list => list[Math.floor(r() * list.length)];
-        const { w, laptop } = await start();
+        const { w, laptop } = await start({ videojs });
         for (let i = 0; i < 70; i++) {
             const tabs = laptop.tabs;
             let tab = pick(tabs);
@@ -201,16 +201,17 @@ console.log('\n=== seeded fuzz: random studying across tabs pays nothing ===');
             break;
         }
     }
-    check('four seeded runs of seventy actions each pay nothing', worst === null, JSON.stringify(worst));
+    check(`four seeded runs of seventy actions each pay nothing (video.js ${videojs})`,
+        worst === null, JSON.stringify(worst));
 }
 
 console.log('\n=== seeded fuzz: never more than the phone actually did ===');
-{
+for (const videojs of [8, 10]) {
     let worst = null;
     for (const seed of [300, 322, 377]) {
         const r = rng(seed);
         const pick = list => list[Math.floor(r() * list.length)];
-        const { w, laptop, phone } = await start({ phone: true });
+        const { w, laptop, phone } = await start({ phone: true, videojs });
         for (let i = 0; i < 60; i++) {
             const tabs = laptop.tabs;
             let tab = pick(tabs);
@@ -246,8 +247,176 @@ console.log('\n=== seeded fuzz: never more than the phone actually did ===');
             break;
         }
     }
-    check('three seeded runs with a phone pay no more than the phone moved Flick',
+    check(`three seeded runs with a phone pay no more than the phone moved Flick (video.js ${videojs})`,
         worst === null, JSON.stringify(worst));
+}
+
+console.log('\n=== the course is the course page\'s, whichever way Flick was reached ===');
+{
+    // Ionic keeps every page the student came through in the DOM, hidden in
+    // front of the one on screen. Read off the whole document, the course was
+    // "MDCU Recorded Lecture" when reached from home, the year when reached
+    // from the year list, and its own name only after a reload -- three sets of
+    // marks for one lecture, each going stale under the others, and every
+    // change of route paid the difference as studying on another device.
+    const { w, laptop, tabs: [tab] } = await start();
+    tab.setStack(['home', 'list']); await w.minutes(1);
+    tab.open(101); await w.advance(1000); tab.play(); await w.minutes(10); tab.pause(); await w.minutes(3);
+    check('the model has the trap: the first title in the document is the home page\'s',
+        tab.document.querySelector('ion-title').textContent.trim() === 'MDCU Recorded Lecture');
+    check('but the course is read off the course page',
+        tab.context.FlickProgress.readCourse(tab.document).course === 'Cardiovascular System',
+        tab.context.FlickProgress.readCourse(tab.document).course);
+    tab.close(); await w.minutes(20 * 60);
+    const reloaded = await laptop.openTab(); await w.minutes(1);          // the course URL, reloaded
+    reloaded.open(101); await w.advance(1000); reloaded.play(); await w.minutes(25); reloaded.pause();
+    await w.minutes(3); reloaded.close(); await w.minutes(20 * 60);
+    await laptop.openTab({ stack: ['home', 'list'] }); await w.minutes(5);
+    await laptop.openTab({ stack: ['list'] }); await w.minutes(5);
+    check('home, a reload, home again, the year list: nothing paid', paid(laptop) === 0, String(paid(laptop)));
+    check('without an error', errors(w).length === 0, errors(w).join(' | '));
+}
+{
+    // The same routes with the course read as it used to be: the first title
+    // in the document, wherever the page it belongs to.
+    const firstTitle = doc => {
+        const title = doc.querySelector('ion-title').cloneNode(true);
+        title.querySelectorAll('small').forEach(n => n.remove());
+        return title.textContent.replace(/\s+/g, ' ').trim();
+    };
+    const asBefore = tab => {
+        const FP = tab.context.FlickProgress;
+        const read = FP.readCourse;
+        FP.readCourse = doc => { const r = read(doc); if (r) r.course = firstTitle(tab.document); return r; };
+        FP.parseCourseName = () => firstTitle(tab.document);
+        return tab;
+    };
+    const { w, laptop, tabs: [tab] } = await start();
+    asBefore(tab);
+    tab.setStack(['home', 'list']); await w.minutes(1);
+    tab.open(101); await w.advance(1000); tab.play(); await w.minutes(10); tab.pause(); await w.minutes(3);
+    tab.close(); await w.minutes(20 * 60);
+    const reloaded = asBefore(await laptop.openTab()); await w.minutes(1);
+    reloaded.open(101); await w.advance(1000); reloaded.play(); await w.minutes(25); reloaded.pause();
+    await w.minutes(3); reloaded.close(); await w.minutes(20 * 60);
+    asBefore(await laptop.openTab({ stack: ['home', 'list'] })); await w.minutes(5);
+    check('read off the first title in the document, those routes ARE paid -- the model reaches the bug',
+        paid(laptop) > 20, String(paid(laptop)));
+}
+
+console.log('\n=== a lecture Flick plays on YouTube is not paid as somebody else\'s ===');
+{
+    // video.js plays a YouTube lecture in an iframe and takes its <video> out
+    // of the DOM, so nothing here hears it play -- but FlickPlayer posts its
+    // progress all the same.
+    const tube = () => {
+        const course = World.defaultCourse();
+        course.lectures.push({ id: 105, title: 'Echo Atlas', lecturer: 'Dr. Y', duration: 2400,
+                               realDuration: 2400.3, youtube: true });
+        return course;
+    };
+    {
+        const { w, laptop, tabs: [tab] } = await start({ course: tube() });
+        tab.open(105); await w.advance(1000);
+        check('the model plays it in an iframe, with no <video> on the page',
+            !tab.document.querySelector('video') && Boolean(tab.document.querySelector('.video-js iframe')));
+        tab.play(); await w.minutes(20); tab.pause(); await w.minutes(10);
+        check('and Flick records twenty minutes of it', w.server.records[105].end_time >= 1190,
+            JSON.stringify(w.server.records[105]));
+        check('twenty minutes of a YouTube lecture here: nothing paid', paid(laptop) === 0, String(paid(laptop)));
+        tab.open(101); await w.advance(1500);
+        const video = tab.document.querySelector('video');
+        check('the next lecture\'s new <video> is followed', Boolean(video && video.dataset.flickemonHooked));
+        tab.play(); await w.minutes(10); tab.pause(); await w.minutes(30);
+        check('and pays nothing either', paid(laptop) === 0, String(paid(laptop)));
+    }
+    {
+        // The reader before it knew a YouTube player when it saw one.
+        const { w, laptop, tabs: [tab] } = await start({ course: tube() });
+        const FP = tab.context.FlickProgress;
+        const read = FP.readCourse;
+        FP.readCourse = doc => { const r = read(doc); if (r) r.observable = true; return r; };
+        tab.open(105); await w.advance(1000); tab.play(); await w.minutes(20); tab.pause(); await w.minutes(10);
+        check('taken for an ordinary player, the same twenty minutes ARE paid -- the model reaches the bug',
+            paid(laptop) > 15, String(paid(laptop)));
+    }
+}
+
+console.log('\n=== a second installed copy of Flickémon stays out of the way ===');
+{
+    // The beta loaded unpacked and the Web Store build, both on one page. They
+    // share the DOM, and the mark that says the player is followed is in it.
+    {
+        const { w, laptop, tabs: [tab] } = await start();
+        const copy = await tab.bootCopy();
+        tab.open(101); await w.advance(1000); tab.play(); await w.minutes(20); tab.pause(); await w.minutes(30);
+        check('the second copy stands down', copy.isLoaded === false);
+        check('and twenty minutes here pay nothing', paid(laptop) === 0, JSON.stringify(laptop.paid));
+    }
+    {
+        // Without the guard, as before.
+        const { w, laptop, tabs: [tab] } = await start();
+        tab.document.documentElement.removeAttribute('data-flickemon-copy');
+        const copy = await tab.bootCopy();
+        await copy.chooseStarter(1); await w.advance(2000); await w.minutes(2);
+        tab.open(101); await w.advance(1000); tab.play(); await w.minutes(20); tab.pause(); await w.minutes(30);
+        check('two copies running at once pay one copy\'s watching as the other\'s -- the model reaches the bug',
+            paid(laptop) > 15 && laptop.paid.every(p => p.copy === 'sim-extension-2'), JSON.stringify(laptop.paid));
+    }
+}
+
+console.log('\n=== video.js 10: studying here is followed, whatever plays the lecture ===');
+{
+    // FlickPlayer moved to video.js 10 on 2026-11-15. Each lecture now gets a
+    // new media element, and a DASH lecture -- the source Chrome is given
+    // first -- plays in <dash-video>, whose <video> is in its shadow root.
+    const mixed = () => {
+        const course = World.defaultCourse();
+        course.lectures[1].source = 'mp4';
+        course.lectures.push({ id: 105, title: 'Echo Atlas', lecturer: 'Dr. Y', duration: 2400,
+                               realDuration: 2400.3, youtube: true });
+        return course;
+    };
+    const minutesHere = tab => tab.engine.gameState.totalMinutesWatched || 0;
+    {
+        const { w, laptop, tabs: [tab] } = await start({ videojs: 10, course: mixed() });
+        tab.open(101); await w.advance(1500);
+        check('the model plays DASH in <dash-video>, out of reach of a document query',
+            !tab.document.querySelector('video') && Boolean(tab.document.querySelector('dash-video')));
+        tab.play(); await w.minutes(20); tab.pause(); await w.minutes(10);
+        check('and Flick records twenty minutes of it', w.server.records[101].end_time >= 1190,
+            JSON.stringify(w.server.records[101]));
+        check('twenty minutes of a DASH lecture here: nothing paid', paid(laptop) === 0, JSON.stringify(laptop.paid));
+        check('and the twenty minutes count as studied here', minutesHere(tab) >= 19, String(minutesHere(tab)));
+        check('the widget is on the page', Boolean(tab.document.querySelector('.flickemon-widgets-wrapper')));
+
+        tab.open(102); await w.advance(1500); tab.play(); await w.minutes(10);
+        tab.open(103); await w.advance(1500); tab.play(); await w.minutes(10); tab.pause();
+        tab.open(105); await w.advance(1500); tab.play(); await w.minutes(10); tab.pause();
+        await w.minutes(30);
+        check('MP4, DASH and YouTube in turn, each a new element: nothing paid',
+            paid(laptop) === 0, JSON.stringify(laptop.paid));
+        check('without a single error', errors(w).length === 0, errors(w).join(' | '));
+    }
+    {
+        const { w, laptop, phone } = await start({ videojs: 10, phone: true });
+        phone.open(103); await w.advance(1000); phone.play(); await w.minutes(20); phone.pause();
+        await w.minutes(10);
+        check('twenty minutes on a phone are still paid', paid(laptop) >= 18 && paid(laptop) <= 20,
+            String(paid(laptop)));
+    }
+}
+
+console.log('\n=== a page Flickémon was updated under pays nothing, and says so ===');
+{
+    const { w, laptop, tabs: [tab] } = await start();
+    tab.open(101); await w.advance(1000); tab.play(); await w.minutes(5);
+    const cutAt = w.clock.now;
+    tab.orphan();
+    await w.minutes(10); tab.pause(); await w.minutes(20);
+    check('nothing is paid by a page that can no longer save it',
+        laptop.paid.filter(p => p.at > cutAt).length === 0, JSON.stringify(laptop.paid));
+    check('and the page asks to be reloaded', tab.reloadNotices > 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

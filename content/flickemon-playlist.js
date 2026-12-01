@@ -42,7 +42,6 @@ window.FlickemonPlaylist = [
     { name: 'Relaxing Anime Piano Music ft. RADWIMPS',     url: 'https://youtu.be/0kfdim-wLds?si=BwgBbxwYCdugMRdK' },
     { name: 'Relaxing Anime Piano Music ft. Ghibli',     url: 'https://youtu.be/ASCMw-UCafA?si=j2S48qHirtCnRQBB' },
     { name: 'Pokemon Theme Song',     url: 'https://youtu.be/_tWM-S8CJrE?si=Q0IDcYZzl-4aOLXu' },
-    { name: 'Pokemon Battle Music',     url: 'https://www.youtube.com/watch?v=jjM5mUXc3Lk&list=PLsWUM3Sz8ORyKKz2gvoFRLV8w0a2Lf7BT' },
     { name: 'Pokemon Center Theme',     url: 'https://www.youtube.com/watch?v=WjigZM-ONEQ&list=RDWjigZM-ONEQ&start_radio=1' },
     { name: 'สุดฟ้า : Pokemon XY Opening',     url: 'https://youtu.be/nFOXxlLE22A?si=ej4_CMEvyq5XttkG' },
     { name: 'ไปไหนไปกัน : Pokemon XY Ending',     url: 'https://youtu.be/em4x-IswZjY?si=p4bDWOFFt1nLaxP-' },

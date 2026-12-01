@@ -115,10 +115,11 @@ class FlickemonFriends {
 
         const status = await this.engine.pvpMyCode();
         if (!status || !status.signedIn) {
-            modal.body.innerHTML = `<div class="pvp-notice">
-                <p class="pvp-8bit">SIGN IN FOR FRIENDS</p>
-                <p class="pvp-sub">Friends need an account so people can find each other.</p>
-            </div>`;
+            this.ui.renderSignInNeeded(modal.body, {
+                title: 'SIGN IN FOR FRIENDS',
+                sub: 'Friends and the leaderboard need an account so people can find each other.',
+                onSignedIn: async () => { await this.leave(); await this.open(); },
+            });
             return;
         }
         this.myEmail = status.email || '';

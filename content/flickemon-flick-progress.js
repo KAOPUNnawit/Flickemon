@@ -26,6 +26,39 @@
 (function () {
     'use strict';
 
+    /**
+     * The course page, out of every page Flick has in the document.
+     *
+     * Flick runs in an ion-router-outlet, and Ionic keeps every page the student
+     * came through in the DOM -- home, then the year list, then the course --
+     * hidden behind the one on screen, in the order they were opened. Read from
+     * the whole document, the course's name was the FIRST <ion-title> in it: the
+     * home page's "MDCU Recorded Lecture" when the course was reached from home,
+     * the year when it was reached from the year list, and the course's own
+     * name only after a reload. The name is part of every lecture's key, so one
+     * lecture had up to three sets of marks, each going stale while the student
+     * studied under another -- and every switch of route paid the difference
+     * back as "studied on another device".
+     *
+     * So the course page is found first and everything is read inside it: the
+     * page holding the player, or the progress header only a course has. The
+     * one on screen wins over a hidden one, and the newest over an older. A
+     * document with no Ionic pages at all -- a fixture, or markup that has moved
+     * on -- is read whole, as it always was. One with pages but no course among
+     * them is not a course page, and reads as nothing.
+     */
+    function coursePage(root) {
+        const doc = root || document;
+        const pages = Array.from(doc.querySelectorAll('.ion-page'));
+        if (!pages.length) return doc;
+        const courses = pages.filter(page =>
+            page.querySelector('video, video-player, .video-js, ion-title small') && page.querySelector('ion-title'));
+        if (!courses.length) return null;
+        const shown = courses.filter(page => !page.classList.contains('ion-page-hidden')
+            && page.getAttribute('aria-hidden') !== 'true');
+        return (shown.length ? shown : courses).pop();
+    }
+
     /** "- 34 min left" -> 34. Commas stripped; anything unparseable is null. */
     function parseMinutes(text) {
         if (typeof text !== 'string') return null;
@@ -43,7 +76,8 @@
      * it to a tenth of an hour -- six minutes, which is most of a short session.
      */
     function parseHeader(root) {
-        const el = (root || document).querySelector('ion-title small');
+        const page = coursePage(root);
+        const el = page && page.querySelector('ion-title small');
         if (!el) return null;
         const text = (el.textContent || '').replace(/,/g, '');
         const m = text.match(/(\d+(?:\.\d+)?)\s*hours?\s*left\s*\(\s*(\d+(?:\.\d+)?)\s*%\s*\)/i);
@@ -57,7 +91,8 @@
 
     /** The course name, which is the title with its progress <small> removed. */
     function parseCourseName(root) {
-        const title = (root || document).querySelector('ion-title');
+        const page = coursePage(root);
+        const title = page && page.querySelector('ion-title');
         if (!title) return '';
         const clone = title.cloneNode(true);
         clone.querySelectorAll('small').forEach(n => n.remove());
@@ -141,9 +176,48 @@
      * likely to be the phone's lecture as this device's.
      */
     function activeLecture(root) {
-        const item = (root || document).querySelector(
+        const page = coursePage(root);
+        const item = page && page.querySelector(
             'ion-list ion-item[color="secondary"], ion-list ion-item.ion-color-secondary');
         return item ? parseLecture(item) : null;
+    }
+
+    /**
+     * Every <video> under `root`, the ones inside media elements included.
+     *
+     * FlickPlayer has run video.js 10 since 2026-11-15. It plays a file in a
+     * plain <video>, but DASH -- the source Chrome is handed first -- and HLS in
+     * <dash-video> and <hlsjs-video>, custom elements that keep the real <video>
+     * in an open shadow root, where a query on the document does not reach.
+     * Looking only there, nothing here saw those lectures play, and every
+     * minute of them was paid back as studied on another device. Only the
+     * player's own subtree is searched through, which is a handful of nodes.
+     */
+    function videosIn(root) {
+        const scope = root || document;
+        const found = Array.from(scope.querySelectorAll('video'));
+        for (const host of scope.querySelectorAll('video-player *')) {
+            if (host.shadowRoot) found.push(...host.shadowRoot.querySelectorAll('video'));
+        }
+        return found;
+    }
+
+    /**
+     * Whether the course page's player is one this extension can follow: an
+     * HTML5 <video>.
+     *
+     * A YouTube lecture plays in an <iframe> -- video.js 8's YouTube tech, or
+     * video.js 10's <youtube-video> -- and its progress reaches Flick's record
+     * exactly as a <video>'s does. Nothing here sees it played, so without this
+     * the lecture open on screen was paid as studied somewhere else. A player
+     * with no <video> anywhere inside is that case. A page with no video.js
+     * player at all says nothing either way, and reads as followable, as it
+     * always did.
+     */
+    function playerObservable(page) {
+        const player = page && page.querySelector('video-player, .video-js');
+        if (!player) return true;
+        return videosIn(player).length > 0;
     }
 
     /**
@@ -152,10 +226,14 @@
      * Returns null off a course page rather than an empty reading: "no lectures
      * here" and "a course where nothing has been watched" must not look alike,
      * or navigating away would read as progress being lost.
+     *
+     * `open` is the lecture open in this page's player, and `observable` says
+     * whether that player is one the extension can follow; see playerObservable.
      */
     function readCourse(root) {
-        const doc = root || document;
-        const items = doc.querySelectorAll('ion-list ion-item');
+        const page = coursePage(root);
+        if (!page) return null;
+        const items = page.querySelectorAll('ion-list ion-item');
         if (!items.length) return null;
 
         const lectures = [];
@@ -166,9 +244,11 @@
         if (!lectures.length) return null;
 
         return {
-            course: parseCourseName(doc),
+            course: parseCourseName(page),
             lectures,
-            header: parseHeader(doc),
+            header: parseHeader(page),
+            open: activeLecture(page),
+            observable: playerObservable(page),
         };
     }
 
@@ -213,6 +293,6 @@
 
     window.FlickProgress = {
         readCourse, parseLecture, activeLecture, parseHeader, parseMinutes,
-        parseCourseName, lectureTitle, agreesWithHeader,
+        parseCourseName, lectureTitle, agreesWithHeader, coursePage, playerObservable, videosIn,
     };
 })();

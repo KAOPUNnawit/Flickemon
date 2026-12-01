@@ -73,14 +73,22 @@ console.log('\n=== the guide states the real tuning ===');
         t.includes(`around ${cfg.BALANCE_REFERENCE.blockHours} hours of recordings`),
         `config says ${cfg.BALANCE_REFERENCE.blockHours}`);
     check('the block framing is stated',
-        /One block, one fully evolved Pok/.test(t));
-    // The comparison only holds while a block and a full evolution cost the same.
-    check('one block really does equal one full evolution',
-        cfg.BALANCE_REFERENCE.blockHours === cfg.BALANCE_REFERENCE.fullyEvolvedHours.capture,
-        `block ${cfg.BALANCE_REFERENCE.blockHours}h vs evolution ${cfg.BALANCE_REFERENCE.fullyEvolvedHours.capture}h`);
-    check('and two of them in EXP mode',
-        cfg.BALANCE_REFERENCE.fullyEvolvedHours.exp * 2 === cfg.BALANCE_REFERENCE.blockHours,
-        `${cfg.BALANCE_REFERENCE.fullyEvolvedHours.exp}h x2 vs ${cfg.BALANCE_REFERENCE.blockHours}h`);
+        /A fully evolved partner is a term's work/.test(t));
+    // Blocks to a final form, as the guide words them, from the hours above.
+    const bal = cfg.BALANCE_REFERENCE;
+    const half = h => Math.round((h / bal.blockHours) * 2) / 2;
+    const said = n => `${Math.floor(n) || ''}${n % 1 ? '½' : ''}`;
+    check('and the blocks it quotes are the hours it quotes',
+        t.includes(`about ${said(half(bal.fullyEvolvedHours.capture))} blocks in capture mode`)
+        && t.includes(`${said(half(bal.fullyEvolvedHours.exp))} in EXP mode`),
+        t.slice(t.indexOf('term\'s work'), t.indexOf('term\'s work') + 220));
+    // What the operator asked for: a full evolution is roughly 50 hours of
+    // capture mode and 25 to 30 of EXP mode.
+    check('a full evolution is about 50 hours in capture mode',
+        bal.fullyEvolvedHours.capture >= 45 && bal.fullyEvolvedHours.capture <= 55,
+        String(bal.fullyEvolvedHours.capture));
+    check('and 25 to 30 in EXP mode',
+        bal.fullyEvolvedHours.exp >= 25 && bal.fullyEvolvedHours.exp <= 30, String(bal.fullyEvolvedHours.exp));
 
     check('no unresolved template holes', !t.includes('undefined') && !t.includes('NaN'), t.slice(0, 200));
 }
@@ -90,7 +98,7 @@ console.log('\n=== the hour figures still match the engine ===');
     // BALANCE_REFERENCE is measured, not derived. Re-measure and fail on drift,
     // so tuning the EXP economy cannot leave the guide quoting stale hours.
     global.chrome = { storage: { local: { get: async () => ({}), set: async () => {} } },
-                      runtime: { sendMessage: async () => null } };
+                      runtime: { id: 'test-extension', sendMessage: async () => null } };
     global.document.visibilityState = 'visible';
     const realTimeout = global.setTimeout;
     global.setTimeout = f => { f(); return 0; };

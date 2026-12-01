@@ -19,7 +19,7 @@ require(ROOT + 'content/flickemon-battle.js');
 global.chrome = {
     storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
                onChanged: { addListener: () => {} } },
-    runtime: { sendMessage: async () => null },
+    runtime: { id: 'test-extension', sendMessage: async () => null },
 };
 global.document = { visibilityState: 'visible', addEventListener: () => {} };
 global.setTimeout = f => { f(); return 0; }; global.clearTimeout = () => {}; global.setInterval = () => 0;
@@ -210,17 +210,17 @@ console.log('\n=== everything new survives a sync, field by field ===');
     // they do not name; one of them already shipped that bug. This walks the
     // whole round trip a second device sees: save -> normalise -> cloud payload
     // -> merge, and checks each field is still there on the other side.
-    e.gameState.flickSeen = { abc123abc123: 1234 };
+    e.gameState.flickSeen = { kabc123abc123: 1234 };
     e.gameState.flickCheckedAt = Date.UTC(2026, 8, 4, 9, 0, 0);
     e.gameState.flickLocalMinutes = 17;
-    e.gameState.flickPlayedHere = { abcabcabcabc: { from: 60, to: 90, at: Date.UTC(2026, 8, 4, 9, 0, 0) } };
+    e.gameState.flickPlayedHere = { kabcabcabcabc: { from: 60, to: 90, at: Date.UTC(2026, 8, 4, 9, 0, 0) } };
     e.gameState.leaderboardLabel = 'pun…';
     e.gameState.dailyProgress = {
         '2026-09-04': { devA: { exp: 400, levels: 2, caught: 1, flickMin: 88 } },
     };
 
     const payload = JSON.parse(JSON.stringify(e.buildCloudPayload()));
-    check('the marks reach the cloud payload', payload.flickSeen.abc123abc123 === 1234);
+    check('the marks reach the cloud payload', payload.flickSeen.kabc123abc123 === 1234);
     check('so does the reading clock', payload.flickCheckedAt > 0);
     check('so does the board label', payload.leaderboardLabel === 'pun…');
     check('and the day ledger keeps its off-extension minutes',
@@ -233,15 +233,15 @@ console.log('\n=== everything new survives a sync, field by field ===');
 
     // Now the receiving side.
     const fresh = e.normalizeState(JSON.parse(JSON.stringify(e.gameState)));
-    check('a normalised save keeps the marks', fresh.flickSeen.abc123abc123 === 1234);
+    check('a normalised save keeps the marks', fresh.flickSeen.kabc123abc123 === 1234);
     check('and its off-extension minutes', fresh.dailyProgress['2026-09-04'].devA.flickMin === 88);
     check('and the local tally, which is stored but not sent', fresh.flickLocalMinutes === 17);
-    check('as is the stretch played here', fresh.flickPlayedHere.abcabcabcabc.to === 90);
+    check('as is the stretch played here', fresh.flickPlayedHere.kabcabcabcabc.to === 90);
 
     e.gameState.flickSeen = {}; e.gameState.dailyProgress = {};
     e.gameState.flickCheckedAt = 0; e.gameState.leaderboardLabel = '';
     e.mergeCloudState(payload);
-    check('a second device receives the marks', e.gameState.flickSeen.abc123abc123 === 1234);
+    check('a second device receives the marks', e.gameState.flickSeen.kabc123abc123 === 1234);
     check('and the spent allowance', e.flickMinutesToday
         ? e.dailyTotals()['2026-09-04'].flickMin === 88 : false);
     check('and the reading clock', e.gameState.flickCheckedAt > 0);
@@ -249,25 +249,27 @@ console.log('\n=== everything new survives a sync, field by field ===');
 
 console.log('\n=== the sanitiser repairs anything the parser could not ===');
 {
+    // Keys in the engine's own format, so only the values are on trial.
+    const K = { ok: 'k0001', neg: 'k0002', str: 'k0003', inf: 'k0004', nan: 'k0005' };
     const nasty = e.normalizeState({
-        flickSeen: { ok: 10, neg: -1, str: 'x', inf: Infinity, nan: NaN },
+        flickSeen: { [K.ok]: 10, [K.neg]: -1, [K.str]: 'x', [K.inf]: Infinity, [K.nan]: NaN },
         flickCheckedAt: Number.MAX_SAFE_INTEGER,
         flickLocalMinutes: Infinity,
-        flickPlayedHere: { inf: { from: 0, to: Infinity, at: 1 }, nan: { from: NaN, to: 5, at: 1 },
-                           neg: { from: -5, to: 5, at: 1 }, ok: { from: 5, to: 9, at: NaN } },
+        flickPlayedHere: { [K.inf]: { from: 0, to: Infinity, at: 1 }, [K.nan]: { from: NaN, to: 5, at: 1 },
+                           [K.neg]: { from: -5, to: 5, at: 1 }, [K.ok]: { from: 5, to: 9, at: NaN } },
         leaderboardLabel: 'someone@docchula.com',
         dailyProgress: { '2026-09-04': { d: { exp: -5, levels: NaN, caught: 3, flickMin: -9 } } },
     });
-    check('infinite marks are dropped', nasty.flickSeen.inf === undefined);
-    check('NaN marks are dropped', nasty.flickSeen.nan === undefined);
-    check('sound marks survive', nasty.flickSeen.ok === 10);
+    check('infinite marks are dropped', nasty.flickSeen[K.inf] === undefined);
+    check('NaN marks are dropped', nasty.flickSeen[K.nan] === undefined);
+    check('sound marks survive', nasty.flickSeen[K.ok] === 10);
     check('a clock from the year 275760 is reset', nasty.flickCheckedAt === 0);
     check('an infinite local tally is reset', nasty.flickLocalMinutes === 0);
-    check('a stretch with no end is dropped', nasty.flickPlayedHere.inf === undefined);
+    check('a stretch with no end is dropped', nasty.flickPlayedHere[K.inf] === undefined);
     check('so is one starting nowhere, or before the start',
-        nasty.flickPlayedHere.nan === undefined && nasty.flickPlayedHere.neg === undefined);
+        nasty.flickPlayedHere[K.nan] === undefined && nasty.flickPlayedHere[K.neg] === undefined);
     check('a sound stretch with a broken clock is kept, and its clock repaired',
-        nasty.flickPlayedHere.ok && Number.isFinite(nasty.flickPlayedHere.ok.at));
+        nasty.flickPlayedHere[K.ok] && Number.isFinite(nasty.flickPlayedHere[K.ok].at));
     check('a label carrying an address is discarded entirely',
         nasty.leaderboardLabel === '', nasty.leaderboardLabel);
     check('negative ledger figures become zero',
@@ -305,6 +307,9 @@ console.log('\n=== a model of FlickPlayer: studying only here is never paid as e
         const r = rng(seed);
         Object.assign(e.gameState, { flickSeen: {}, flickCheckedAt: 0, flickLocalMinutes: 0,
             flickPlayedHere: {}, dailyProgress: {}, studyMinutes: {} });
+        // Every run starts the clock at the same moment; what an earlier run
+        // saw move would otherwise sit in this one's future.
+        e.flickLive = new Map();
         const rec = {};
         const resume = i => ((rec[i] || 0) / LEC[i].dur < 0.995 ? (rec[i] || 0) : 0);
         const tally = { paid: 0, phoneMin: 0, reads: 0, playedMin: 0, closes: 0, seeks: 0 };

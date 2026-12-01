@@ -37,6 +37,15 @@ const CLOUD_PUSH_DEBOUNCE_MS = 300000;
 const CLOUD_POLL_INTERVAL_MS = 300000;
 const LOCAL_SAVE_DEBOUNCE_MS = 1000;
 
+// When the lecture here is paused or ends, what was watched goes up after this
+// long instead of on the five-minute timer -- and no more often than every
+// minute, however often the student pauses. A pause is when they may be moving
+// to another computer, which has to know what was watched here before it reads
+// Flick. Typically a few writes an hour, and none at all when nothing changed.
+// See notePlaybackStopped, and FLICK_PUSH_GRACE_MS on the reading side.
+const PLAYBACK_STOP_PUSH_MS = 15000;
+const PLAYBACK_STOP_PUSH_SPACING_MS = 60000;
+
 // No lecture runs a day. A player position past this is a live stream or a
 // corrupt value, and taken as a mark it would stop that lecture crediting ever.
 const MAX_LECTURE_SEC = 24 * 60 * 60;
@@ -168,6 +177,44 @@ function mergeDebtLedgers(a, b) {
     return cleanDebtLedger(out);
 }
 
+/**
+ * Whether a key is one this version writes. Every lecture key starts with "k".
+ *
+ * The keys before it hashed whichever course name was first in the document,
+ * which Ionic made the home page's, the year list's or the course's own,
+ * depending on the route taken (see FlickProgress.coursePage). Each of those
+ * marks went stale while the student studied under another, so none of them
+ * can be trusted against a reading again: they are dropped, and every lecture
+ * starts over as never seen, which records rather than pays.
+ */
+function isFlickKey(key) {
+    return typeof key === 'string' && /^(c:)?k[0-9a-fx]+$/.test(key);
+}
+
+/** Every Pokémon a save has had, by instanceId: its party and what it traded away. */
+function runIds(state) {
+    const ids = new Set();
+    if (!state || typeof state !== 'object') return ids;
+    for (const p of Array.isArray(state.party) ? state.party : []) {
+        if (p && typeof p.instanceId === 'string') ids.add(p.instanceId);
+    }
+    for (const id of Array.isArray(state.releasedIds) ? state.releasedIds : []) {
+        if (typeof id === 'string') ids.add(id);
+    }
+    return ids;
+}
+
+/**
+ * Whether two saves are the same run of a slot. An instanceId is minted once,
+ * when a Pokémon joins, and travels with the save, so two copies of one run
+ * share at least the starter -- and a run started over shares nothing.
+ */
+function sharesRun(a, b) {
+    const mine = runIds(a);
+    for (const id of runIds(b)) if (mine.has(id)) return true;
+    return false;
+}
+
 class FlickemonEngine {
     constructor() {
         // Slot 1's save. Slots 2-6 are this key with ':slot<n>' on the end, so
@@ -186,9 +233,6 @@ class FlickemonEngine {
         this.DEVICE_KEY = 'flickemon_device_id_v1';
         // Per-device UI preference — not synced, not part of the game state.
         this.THEME_KEY = 'flickemon_pokemon_theme_v1';
-        // The account a student signed out of by hand, on this device. Signing
-        // in by itself must not undo that; see trySilentSignIn.
-        this.SIGNED_OUT_KEY = 'flickemon_signed_out_by_hand_v1';
         this.deviceId = null;
         this.config = window.FlickemonConfig;
 
@@ -206,6 +250,18 @@ class FlickemonEngine {
         this.encounterListeners = [];
         this.evolutionListeners = [];
         this.adminDamageMultiplier = 1;
+
+        // ── What this page has seen of Flick and of the cloud ──
+        // In memory only, per page. Where each lecture's position stood and
+        // when this page last saw it move; see flickHold.
+        this.flickLive = new Map();
+        // Whether the cloud last answered as signed in (undefined: not asked
+        // yet), and when the last pull that it answered began.
+        this.cloudSignedIn = undefined;
+        this.lastCloudPullStartedAt = 0;
+        // When this device last pushed, and when the push now waiting will go.
+        this.lastCloudPushAt = 0;
+        this.cloudPushDueAt = 0;
     }
 
     adminInstantKillOpponent() {
@@ -505,6 +561,15 @@ class FlickemonEngine {
             // Which run of this slot the save belongs to, as the cloud names
             // it. Null until the cloud has been asked. See pullFromCloud.
             saveGeneration: null,
+            // False only while saveGeneration is a name this device made up
+            // and the cloud has not accepted yet. See adoptGeneration.
+            saveGenerationConfirmed: true,
+            // When this device last heard the cloud confirm saveGeneration, by
+            // its own clock -- which every tab on it shares. Two tabs holding
+            // different runs of one slot: the run confirmed later is current,
+            // because a deleted run is never confirmed after its delete. See
+            // runConflict. Local: never synced.
+            saveGenerationAt: 0,
             // What the player calls this save slot; '' shows "Slot n".
             saveName: '',
             saveNameAt: 0,
@@ -670,7 +735,8 @@ class FlickemonEngine {
             s.flickSeen = {};
         }
         for (const [key, seconds] of Object.entries(s.flickSeen)) {
-            if (!Number.isFinite(seconds) || seconds < 0) delete s.flickSeen[key];
+            // A key in the old format says nothing reliable; see isFlickKey.
+            if (!Number.isFinite(seconds) || seconds < 0 || !isFlickKey(key)) delete s.flickSeen[key];
         }
         // A mark from the future would make every later reading look like time
         // travel and suppress credit until the clock caught up.
@@ -700,6 +766,7 @@ class FlickemonEngine {
             s.flickPlayedHere = {};
         }
         for (const [key, span] of Object.entries(s.flickPlayedHere)) {
+            if (!isFlickKey(key)) { delete s.flickPlayedHere[key]; continue; }
             const whole = key.startsWith('c:');
             const sound = span && typeof span === 'object' && (whole || (
                 Number.isFinite(span.from) && Number.isFinite(span.to)
@@ -812,6 +879,10 @@ class FlickemonEngine {
         if (!Number.isFinite(s.lastSyncedAt)) s.lastSyncedAt = 0;
 
         if (typeof s.saveGeneration !== 'string' || !s.saveGeneration) s.saveGeneration = null;
+        // Only an explicit false is a name the cloud has never accepted. A save
+        // from before this flag held a run the cloud gave it, or one it pushed.
+        s.saveGenerationConfirmed = s.saveGenerationConfirmed !== false;
+        if (!Number.isFinite(s.saveGenerationAt) || s.saveGenerationAt < 0) s.saveGenerationAt = 0;
         s.saveName = cleanName(s.saveName, SAVE_NAME_MAX);
         if (!Number.isFinite(s.saveNameAt) || s.saveNameAt < 0) s.saveNameAt = 0;
 
@@ -857,9 +928,11 @@ class FlickemonEngine {
         // Restored INTO the run that is current now. The snapshot remembers the
         // run it came from, which after a delete is one the cloud has retired:
         // kept, the next pull would take it for the deleted copy and drop it.
-        const { saveGeneration, ownerUid } = this.gameState;
+        const { saveGeneration, saveGenerationConfirmed, saveGenerationAt, ownerUid } = this.gameState;
         this.gameState = this.normalizeState(backup.state);
         this.gameState.saveGeneration = saveGeneration || null;
+        this.gameState.saveGenerationConfirmed = saveGenerationConfirmed !== false;
+        this.gameState.saveGenerationAt = saveGenerationAt || 0;
         this.gameState.ownerUid = ownerUid || this.gameState.ownerUid || null;
         this.wildOpponent = null;
         if (this.respawnTimer) clearTimeout(this.respawnTimer);
@@ -893,6 +966,17 @@ class FlickemonEngine {
 
         this.isLoaded = true;
 
+        // Another tab writing a different run of this slot -- an administrator
+        // deleting it there -- is acted on at once, not at this tab's next
+        // save. See runConflict.
+        if (chrome.storage.onChanged && typeof chrome.storage.onChanged.addListener === 'function') {
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area && area !== 'local') return;
+                const change = changes && changes[this.slotStorageKey(this.activeSlot)];
+                if (change && this.runConflict(change.newValue)) this.checkGeneration();
+            });
+        }
+
         if (this.gameState.hasStarted) {
             if (this.gameState.wildOpponent && this.gameState.wildOpponent.status === 'fighting') {
                 this.wildOpponent = this.gameState.wildOpponent;
@@ -920,6 +1004,33 @@ class FlickemonEngine {
         }
     }
 
+    /**
+     * Whether this page can still reach the rest of the extension.
+     *
+     * Reloading or updating Flickémon -- in chrome://extensions, or the Web
+     * Store's own update -- cuts off every Flick tab that was already open.
+     * Their copy of these scripts keeps running, but chrome.runtime has lost
+     * its id and every message to the worker fails, so all sendToWorker can
+     * say is null. Only reloading the page reconnects it.
+     */
+    extensionConnected() {
+        try {
+            return typeof chrome !== 'undefined' && Boolean(chrome.runtime && chrome.runtime.id);
+        } catch {
+            return false;
+        }
+    }
+
+    /** The error for a page cut off from the extension, which the UI offers a reload for. */
+    reloadNeeded() {
+        const err = new Error(
+            'Flickémon was updated or restarted after this page opened, so the page can ' +
+            'no longer reach it. Reload the page, then sign in.'
+        );
+        err.code = 'reload-page';
+        return err;
+    }
+
     async getSyncStatus() {
         const status = await this.sendToWorker({ type: 'AUTH_STATUS' });
         // `reachable: false` means the service worker never answered, which is
@@ -943,61 +1054,43 @@ class FlickemonEngine {
     }
 
     async signIn({ prompt } = {}) {
-        // Bind to the Flick session before anything else. See requireFlickAccount.
-        const requireEmail = await this.requireFlickAccount();
+        // A page cut off from a reloaded extension cannot sign in. Saying so
+        // now beats opening nothing and failing without a reason.
+        if (!this.extensionConnected()) throw this.reloadNeeded();
 
-        const res = await this.sendToWorker({ type: 'AUTH_SIGN_IN', prompt, requireEmail });
-        if (!res || res.ok === false) {
-            throw new Error(res?.error || 'Sign-in failed');
+        let res = await this.sendToWorker({ type: 'AUTH_SIGN_IN', prompt });
+        if (!res) {
+            // No answer at all, which used to surface as a bare "Sign-in
+            // failed". Either the extension was reloaded while Google's window
+            // was open, or the worker stopped before it could reply -- in which
+            // case it may well have finished signing in first.
+            if (!this.extensionConnected()) throw this.reloadNeeded();
+            const status = await this.sendToWorker({ type: 'AUTH_STATUS' });
+            if (status && status.signedIn && status.uid) {
+                res = { ok: true, uid: status.uid, email: status.email };
+            } else {
+                throw new Error(
+                    'Flickémon\'s background service stopped before sign-in finished. ' +
+                    'Try again — if it keeps happening, reload this page.'
+                );
+            }
         }
+        if (res.ok === false) throw new Error(res.error || 'Sign-in failed');
         return await this.adoptSignIn(res);
     }
 
-    /**
-     * Signs in as the Flick account with no window, if Google can say yes by
-     * itself. Never throws and never prompts: false just means the student has
-     * to press the button. Tried when a Flick page opens signed out, and after
-     * a shared computer changes hands, so the student at the keyboard is
-     * usually signed in before they have looked for the button.
-     */
-    async trySilentSignIn() {
-        try {
-            if (this.silentSignInPending) return false;
-            this.silentSignInPending = true;
-            const status = await this.getSyncStatus();
-            if (!status.reachable || !status.configured || status.signedIn) return false;
-            const requireEmail = await this.requireFlickAccount().catch(() => null);
-            if (!requireEmail) return false;
-            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                const out = await chrome.storage.local.get([this.SIGNED_OUT_KEY]).catch(() => ({}));
-                if (out && out[this.SIGNED_OUT_KEY] === String(requireEmail).toLowerCase()) return false;
-            }
-            const res = await this.sendToWorker({ type: 'AUTH_SIGN_IN_SILENT', requireEmail });
-            if (!res || res.ok !== true) return false;
-            await this.adoptSignIn(res);
-            return true;
-        } catch {
-            return false;
-        } finally {
-            this.silentSignInPending = false;
-        }
-    }
-
-    /** Everything that follows a successful sign-in, however it happened. */
+    /** Everything that follows a successful sign-in. */
     async adoptSignIn(res) {
         // A different account's friends, feed and board bookkeeping, if this
         // tab had any, are not this one's.
         if (this.myUid && this.myUid !== res.uid) this.forgetFriends();
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-            await chrome.storage.local.remove([this.SIGNED_OUT_KEY]).catch(() => {});
-        }
         // A feed attempt made while signed out gave up; this account may try.
         if (!Array.isArray(this.friendCache)) this.friendsLoadTried = false;
 
-        // Shared-device guard. On a faculty lab PC, student B signing in after
-        // student A would otherwise merge A's still-resident local party into
-        // B's account (the merge is monotonic, so it keeps everything it sees).
-        // Discard the previous owner's state before pulling B's save.
+        // Two accounts, one computer. Signing in as account B after account A
+        // would otherwise merge A's still-resident local party into B's save
+        // (the merge is monotonic, so it keeps everything it sees). Discard the
+        // previous owner's state before pulling B's save.
         //
         // ownerUid is absent for a save made before sign-in existed; that one is
         // deliberately kept, so a student's pre-existing local progress is
@@ -1023,7 +1116,7 @@ class FlickemonEngine {
                 // Adopted into an empty slot -- one an administrator cleared,
                 // say. It joins that run now, before it gains an owner, or the
                 // next pull would take it for the copy that was deleted.
-                this.gameState.saveGeneration = existing.generation;
+                this.confirmGeneration(existing.generation);
             }
         }
 
@@ -1067,6 +1160,11 @@ class FlickemonEngine {
         // The fingerprint describes the outgoing account's save. Leaving it set
         // could suppress the next account's first write.
         this.lastPushedFingerprint = null;
+        // So does the write time this device last read: it says the save here
+        // already holds the cloud's, which stops being true right here. Left
+        // set, the next pull answered "unchanged" and never fetched the save
+        // that was supposed to replace this one.
+        this.lastSeenServerAt = null;
 
         this.gameState = this.createEmptyState();
         if (flick) Object.assign(this.gameState, flick);
@@ -1107,120 +1205,6 @@ class FlickemonEngine {
     }
 
     /**
-     * The Flick account this machine is signed in as, which is the only account
-     * Flickémon will accept.
-     *
-     * FAILS CLOSED. If Flick's session cannot be read, sign-in is refused rather
-     * than allowed unchecked: the whole point is a shared library PC, and a
-     * guard that waves everyone through the moment it breaks is not a guard.
-     * Local-only play is unaffected — "Continue without signing in" still works,
-     * so a Flick redesign costs cloud sync, never the game.
-     *
-     * The cost of that choice is real and worth stating: if Flick changes how it
-     * stores its session, every student loses sync until the reader in
-     * flickemon-flick-identity.js is updated. That is the trade deliberately
-     * taken, because the alternative silently mis-attributes study time.
-     */
-    async requireFlickAccount() {
-        const reader = typeof window !== 'undefined' && window.FlickemonFlickIdentity;
-        if (!reader || typeof reader.currentFlickIdentity !== 'function') {
-            throw new Error(
-                'Could not tell which account Flick is signed in as, so signing in ' +
-                'is blocked on this computer. Reload the Flick page and try again.'
-            );
-        }
-
-        // Flick's database can be briefly unreadable while Firebase itself is
-        // starting up or holding it, which on a slow library PC is long enough
-        // to refuse a student who did nothing wrong. A couple of quick retries
-        // cost nothing when it answers first time.
-        let identity = await reader.currentFlickIdentity();
-        for (let i = 1; i <= 2 && !(identity && (identity.email || identity.signedOut)); i++) {
-            await new Promise(r => setTimeout(r, 400 * i));
-            identity = await reader.currentFlickIdentity();
-        }
-        if (identity && identity.signedOut) {
-            throw new Error(
-                'Flick is signed out on this computer. Sign in to Flick first, ' +
-                'then sign in here with the same Google account.'
-            );
-        }
-        if (!identity || !identity.email) {
-            throw new Error(
-                'Could not tell which account Flick is signed in as, so signing in ' +
-                'is blocked — on a shared computer this stops your study time going ' +
-                'to someone else\'s account. Make sure you are logged in to Flick, ' +
-                'then reload the page.'
-            );
-        }
-
-        this.flickAccount = identity.email;
-        return identity.email;
-    }
-
-    /**
-     * The library walk-away: student A signs in to Flick and Flickémon, leaves,
-     * and student B logs in to Flick on the same machine. Checking only at
-     * sign-in leaves A authenticated — so B's lectures credit A's account, and
-     * A's party, Pokédex and friends sit on screen for B to read.
-     *
-     * Runs on a timer and whenever the tab regains focus. Returns true when it
-     * acted, so a caller (and a test) can tell a handover from a quiet tick.
-     */
-    async enforceFlickAccount() {
-        const status = await this.sendToWorker({ type: 'AUTH_STATUS' }).catch(() => null);
-        if (!status || !status.signedIn || !status.email) return false;
-
-        const reader = typeof window !== 'undefined' && window.FlickemonFlickIdentity;
-        if (!reader) return false;
-
-        const identity = await reader.currentFlickIdentity();
-
-        // Only a POSITIVE, different reading acts. An unreadable session is not
-        // evidence of a handover — Flick renders asynchronously and a route
-        // change can empty the page for a moment — and acting on it would wipe a
-        // save belonging to a student who did nothing. Sign-in already fails
-        // closed on the same condition, which is where strictness belongs:
-        // refusing to start a session is recoverable, ending one mid-lecture is
-        // not.
-        if (!identity || !identity.email) return false;
-        if (reader.sameAccount(identity.email, status.email)) return false;
-
-        // Flush FIRST, while A is still the authenticated one, so A's progress
-        // lands in A's own save rather than being abandoned or, worse, written
-        // into B's.
-        await this.signOut();
-        // Then clear the screen. Signing out alone would leave A's party visible
-        // to B, which is half the problem. discardLocalState snapshots first.
-        this.discardLocalState();
-        this.emitState();
-        // And sign B in, if Google will without asking: B has just signed in
-        // to Flick, usually with this very Google session.
-        this.trySilentSignIn().then(ok => { if (ok) this.emitState(); }).catch(() => {});
-        return true;
-    }
-
-    /**
-     * Starts the handover watch. Idempotent, so a re-init cannot stack timers.
-     *
-     * Sixty seconds: a handover is a person physically leaving, so minutes are
-     * the unit that matters, and the check is two storage reads. The focus
-     * listener is what makes it feel immediate in the case that actually
-     * happens — B sits down and clicks into the tab.
-     */
-    startFlickAccountGuard({ intervalMs = 60000 } = {}) {
-        if (this.flickGuardTimer) return;
-        const run = () => { this.enforceFlickAccount().catch(() => {}); };
-        this.flickGuardTimer = setInterval(run, intervalMs);
-        if (typeof document !== 'undefined' && document.addEventListener) {
-            document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible') run();
-            });
-        }
-        run();
-    }
-
-    /**
      * What the OAuth client must be configured with, for showing a student (or
      * whoever they forward the screenshot to) when sign-in fails. Never throws:
      * this runs on the path where something is already broken, and a diagnostic
@@ -1234,17 +1218,10 @@ class FlickemonEngine {
         }
     }
 
-    async signOut({ byHand = false } = {}) {
+    async signOut() {
         // Don't strand unsaved progress in the cloud queue.
         await this.flushCloud();
-        const status = byHand ? await this.getSyncStatus().catch(() => null) : null;
         await this.sendToWorker({ type: 'AUTH_SIGN_OUT' });
-        // A student who pressed Sign out meant it: the silent sign-in leaves
-        // that account alone until it is signed in to again by hand.
-        if (status && status.email && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-            await chrome.storage.local.set({ [this.SIGNED_OUT_KEY]: String(status.email).toLowerCase() })
-                .catch(() => {});
-        }
         this.forgetFriends();
         this.emitState();
     }
@@ -1258,9 +1235,15 @@ class FlickemonEngine {
         // changed. Held in memory, so the first poll of a session always fetches
         // in full and a stale marker can never outlive the session that made it.
         const slot = this.activeSlot;
+        // When this look began: anything another device had pushed by then is
+        // in what comes back. See flickHold.
+        const startedAt = Date.now();
         const res = await this.sendToWorker({
             type: 'CLOUD_PULL', since: this.lastSeenServerAt || null, slot,
         });
+        // Only an explicit answer says signed out. No answer, or an error,
+        // says nothing at all about it.
+        if (res && res.signedIn === false) this.cloudSignedIn = false;
         if (!res || !res.signedIn) return false;
         // The student switched slots while this was in flight: it describes a
         // save that is no longer on screen, and merging it would cross them.
@@ -1273,7 +1256,10 @@ class FlickemonEngine {
         this.sendToWorker({ type: 'CLOUD_FLUSH_PENDING' });
 
         // Nothing new since the last look, so there is nothing to merge.
-        if (res.unchanged) return true;
+        if (res.unchanged) {
+            this.noteCloudHeard(startedAt);
+            return true;
+        }
 
         await this.adoptGeneration(res);
         // A slot renamed from another slot's screen writes only these fields,
@@ -1281,12 +1267,14 @@ class FlickemonEngine {
         this.adoptSaveName(res.saveName, res.saveNameAt);
 
         if (!res.state) {
+            this.noteCloudHeard(startedAt);
             // Account has no save yet — this device seeds it.
             if (this.gameState.hasStarted) await this.flushCloud();
             return true;
         }
 
         const changed = this.mergeCloudState(res.state);
+        this.noteCloudHeard(startedAt);
         if (changed) {
             await this.writeLocal();
             this.emitState();
@@ -1295,6 +1283,34 @@ class FlickemonEngine {
             }
         }
         return true;
+    }
+
+    /** The cloud answered a look that began at `startedAt`, as signed in. */
+    noteCloudHeard(startedAt) {
+        this.cloudSignedIn = true;
+        this.lastCloudPullStartedAt = Math.max(this.lastCloudPullStartedAt || 0, startedAt);
+    }
+
+    /**
+     * Pulls now, in full, because this tab may be holding a run the cloud has
+     * moved on from: another tab wrote a different one, or the save screen saw
+     * one. The cloud settles which is current; see adoptGeneration. One at a
+     * time, and resolves to whether the cloud answered.
+     */
+    checkGeneration() {
+        if (this.generationCheck) return this.generationCheck;
+        this.lastSeenServerAt = null;
+        this.generationCheck = this.pullFromCloud()
+            .catch(() => false)
+            .then(answered => {
+                // Whichever side was stale, this tab's run is now the cloud's.
+                // A tab that could not ask writes its own as it always did.
+                this.generationCheckedFor = this.gameState.saveGeneration || null;
+                this.generationCheckedAt = Date.now();
+                return answered;
+            })
+            .finally(() => { this.generationCheck = null; });
+        return this.generationCheck;
     }
 
     // ─────────────────────────── Save slots ───────────────────────────
@@ -1392,11 +1408,18 @@ class FlickemonEngine {
      * -- which is exactly how an admin's reset used to undo itself. So it is
      * let go instead, snapshot first.
      *
-     * No generation locally means a save from before slots, which is adopted
-     * into whatever run the cloud has, as it always was -- except where that
-     * run is a wipe and this save was already the account's: then it is the
-     * very copy that was deleted. A save made before signing in has no owner
-     * and is still adopted.
+     * No generation the cloud ever accepted -- a save from before slots, or a
+     * name this device made up and never got to push -- is decided on what is
+     * in it. It is adopted into the cloud's run only when the two share a
+     * Pokémon, which copies of one run always do. It used to be adopted
+     * whenever the slot no longer said "wiped", and that word lasts only until
+     * the next push: once the admin had started again, a device still holding
+     * a pre-slots copy of the deleted game merged it into the new one and
+     * pushed it, and the delete came undone everywhere. A save made before
+     * signing in has no owner and is still adopted.
+     *
+     * A cloud save that has a generation but no state and no wipe -- a blob
+     * that would not parse -- decides nothing, and nothing local is dropped.
      *
      * A generation is only ever MINTED here when the cloud has none, so a
      * device can never push a name of its own over one it has not seen; the
@@ -1407,14 +1430,36 @@ class FlickemonEngine {
         const cloud = res.generation || null;
 
         if (cloud) {
-            const deleted = local ? local !== cloud
-                : (res.wiped && Boolean(this.gameState.ownerUid) && this.gameState.hasStarted);
+            if (local === cloud) {
+                this.confirmGeneration(cloud);
+                return null;
+            }
+            let deleted;
+            if (local && this.gameState.saveGenerationConfirmed !== false) {
+                // A run the cloud had, and has replaced: a delete.
+                deleted = true;
+            } else {
+                deleted = this.gameState.hasStarted && Boolean(this.gameState.ownerUid)
+                    && (res.wiped === true
+                        || Boolean(res.state && !sharesRun(this.gameState, res.state)));
+            }
             const written = deleted ? this.letGoOfDeletedRun() : null;
-            this.gameState.saveGeneration = cloud;
+            this.confirmGeneration(cloud);
             return written;
         }
-        if (!local) this.gameState.saveGeneration = this.newGeneration();
+        if (!local) {
+            this.gameState.saveGeneration = this.newGeneration();
+            this.gameState.saveGenerationConfirmed = false;
+            this.gameState.saveGenerationAt = 0;
+        }
         return null;
+    }
+
+    /** The cloud has just said which run this slot is in. See saveGenerationAt. */
+    confirmGeneration(generation) {
+        this.gameState.saveGeneration = generation;
+        this.gameState.saveGenerationConfirmed = true;
+        this.gameState.saveGenerationAt = Date.now();
     }
 
     /**
@@ -1445,10 +1490,26 @@ class FlickemonEngine {
         const cloudSlots = cloud && cloud.signedIn && Array.isArray(cloud.slots) ? cloud.slots : null;
         const owner = (status && status.uid) || this.gameState.ownerUid || null;
 
+        // The slot on screen has moved to a run this tab is not in -- deleted
+        // from another device, say. Pulled now, so the list shows what is
+        // there rather than the game that was deleted.
+        const activeCloud = cloudSlots ? cloudSlots.find(c => c.slot === this.activeSlot) : null;
+        if (activeCloud && activeCloud.generation && this.gameState.saveGeneration
+            && activeCloud.generation !== this.gameState.saveGeneration) {
+            await this.checkGeneration();
+        }
+
         const slots = [];
         for (let n = 1; n <= this.SLOT_COUNT; n++) {
             const fromCloud = cloudSlots ? cloudSlots.find(c => c.slot === n) : null;
-            const local = n === this.activeSlot ? this.gameState : await this.readSlotLocally(n, owner);
+            let local = n === this.activeSlot ? this.gameState : await this.readSlotLocally(n, owner);
+            // This device's copy of a run the cloud no longer has -- deleted
+            // since this device last played the slot. It is what the delete
+            // removed, and listing it said the delete had not happened.
+            if (n !== this.activeSlot && local && fromCloud && fromCloud.generation
+                && local.saveGeneration !== fromCloud.generation) {
+                local = null;
+            }
             const localSummary = local && local.hasStarted ? this.summarizeSave(local) : null;
             // This device's copy wins when it has a game the cloud does not yet,
             // and always for the slot on screen, which is the freshest there is.
@@ -1635,22 +1696,57 @@ class FlickemonEngine {
         if (!target) throw new Error('No such save slot');
 
         const res = await this.sendToWorker({ type: 'CLOUD_WIPE_SLOT', slot: target });
-        if (!res || !res.signedIn) throw new Error('Sign in first — deleting a save is checked by the server.');
-        if (!res.ok) throw new Error(res.reason === 'forbidden'
-            ? 'The server refused: this account is not an administrator.'
-            : (res.error || 'Could not delete the save.'));
+        // No answer at all is not "signed out": either this page was cut off
+        // by an extension reload, or the worker never replied. Saying "sign
+        // in" there sent admins hunting for a sign-in problem they did not have.
+        if (!res) {
+            if (!this.extensionConnected()) throw this.reloadNeeded();
+            throw new Error('Could not reach Flickémon\'s background service. Try again in a moment.');
+        }
+        if (res.ok !== true) {
+            if (res.reason === 'forbidden') {
+                // Two causes, and only one of them is about the account. The
+                // server says who is an administrator; when it says this one
+                // is and still refused the delete, the rules it is running
+                // predate deleting slots.
+                if (await this.isAdmin().catch(() => false)) {
+                    throw new Error('The server refused the delete although this account is an ' +
+                        'administrator, so the security rules deployed to Firebase are older than ' +
+                        'this version of Flickémon. Deploy firestore.rules ' +
+                        '(firebase deploy --only firestore:rules) and try again.');
+                }
+                throw new Error('The server refused: this account is not an administrator.');
+            }
+            // The worker answers a thrown error with { ok: false, error } and
+            // no signedIn at all, so only an explicit false means signed out.
+            if (res.signedIn === false) {
+                throw new Error('Sign in first — deleting a save is checked by the server.');
+            }
+            throw new Error(res.error || 'Could not delete the save.');
+        }
+        if (!res.generation) throw new Error('Could not delete the save: the server sent no new run.');
 
         if (target === this.activeSlot) {
             this.letGoOfDeletedRun();
-            this.gameState.saveGeneration = res.generation;
+            this.confirmGeneration(res.generation);
             if (res.serverAt) this.lastSeenServerAt = res.serverAt;
             this.writeLocal();
             this.emitState();
         } else if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
             // Kept as a snapshot the restore button can reach, like the active one.
-            const gone = await this.readSlotLocally(target, this.gameState.ownerUid || null);
+            const owner = this.gameState.ownerUid || null;
+            const gone = await this.readSlotLocally(target, owner);
             if (gone && gone.hasStarted) await this.backupState(gone, target);
-            await chrome.storage.local.remove([this.slotStorageKey(target)]);
+            // An empty save under the new run, rather than none at all. Another
+            // tab with that slot on screen then finds a run that is not its
+            // own and asks the cloud, instead of quietly writing the deleted
+            // game back into a key nobody is holding. See writeLocal.
+            const empty = this.createEmptyState();
+            empty.ownerUid = owner;
+            empty.saveGeneration = res.generation;
+            empty.saveGenerationConfirmed = true;
+            empty.saveGenerationAt = Date.now();
+            await chrome.storage.local.set({ [this.slotStorageKey(target)]: empty });
         }
         return true;
     }
@@ -1678,6 +1774,30 @@ class FlickemonEngine {
         window.addEventListener('pagehide', () => this.flushCloud());
     }
 
+    /**
+     * The marks as another device should see them: every lecture this device
+     * has played, up to where its player got, whether or not a reading here has
+     * settled it yet.
+     *
+     * Settling waits for this page's next reading of Flick, and the stretch it
+     * settles is never synced, so a push could carry marks a minute or more
+     * behind what was watched here -- and a second computer reading Flick
+     * before the next push paid that minute as studied somewhere else.
+     *
+     * Folding the stretches in can only hold credit back elsewhere: a phone
+     * session below where this device resumed is paid here, when this device
+     * settles it, and not on the other computer. Course-wide holds name no
+     * lecture and are left out.
+     */
+    marksForCloud() {
+        const marks = { ...(this.gameState.flickSeen || {}) };
+        for (const [key, span] of Object.entries(this.gameState.flickPlayedHere || {})) {
+            if (key.startsWith('c:') || !span || !Number.isFinite(span.to)) continue;
+            if (!(marks[key] >= span.to)) marks[key] = span.to;
+        }
+        return marks;
+    }
+
     /** State shared across devices. Battle state is deliberately device-local. */
     /**
      * Identity of a payload's *contents*, for skipping pointless writes.
@@ -1701,7 +1821,7 @@ class FlickemonEngine {
             pokedex: this.gameState.pokedex,
             totalMinutesWatched: this.gameState.totalMinutesWatched,
             studyMinutes: this.gameState.studyMinutes || {},
-            flickSeen: this.gameState.flickSeen || {},
+            flickSeen: this.marksForCloud(),
             flickCheckedAt: this.gameState.flickCheckedAt || 0,
             dailyProgress: this.gameState.dailyProgress || {},
             username: this.gameState.username || '',
@@ -1768,7 +1888,8 @@ class FlickemonEngine {
                            && !Array.isArray(cloud.flickSeen)) ? cloud.flickSeen : {};
         const seen = { ...(this.gameState.flickSeen || {}) };
         for (const [key, seconds] of Object.entries(cloudSeen)) {
-            if (!Number.isFinite(seconds) || seconds < 0) continue;
+            // An older build on another device still writes old-format keys.
+            if (!Number.isFinite(seconds) || seconds < 0 || !isFlickKey(key)) continue;
             seen[key] = Math.max(seen[key] || 0, seconds);
         }
         this.gameState.flickSeen = seen;
@@ -2115,6 +2236,7 @@ class FlickemonEngine {
         if (this.cloudPushTimer) {
             clearTimeout(this.cloudPushTimer);
             this.cloudPushTimer = null;
+            this.cloudPushDueAt = 0;
         }
 
         if (this.cloudInFlight) {
@@ -2146,11 +2268,12 @@ class FlickemonEngine {
 
         this.cloudDirty = false;
         this.cloudInFlight = true;
+        this.lastCloudPushAt = Date.now();
         const slot = this.activeSlot;
+        const generation = this.gameState.saveGeneration || null;
         try {
             const res = await this.sendToWorker({
-                type: 'CLOUD_PUSH', state: payload, slot,
-                generation: this.gameState.saveGeneration || null,
+                type: 'CLOUD_PUSH', state: payload, slot, generation,
             });
             // Written to a slot this device has since left. Its write time and
             // contents describe that slot, not the one on screen now.
@@ -2161,6 +2284,11 @@ class FlickemonEngine {
             if (res && res.ok) {
                 this.lastCloudSyncAt = res.syncedAt;
                 this.lastPushedFingerprint = fingerprint;
+                // The cloud took the run under this name, so it is the run's
+                // name now, not one this device made up. See adoptGeneration.
+                if (generation && this.gameState.saveGeneration === generation) {
+                    this.confirmGeneration(generation);
+                }
             } else if (res && res.reason === 'offline') {
                 this.cloudDirty = true; // worker parked it; keep our own flag set too
             }
@@ -2181,10 +2309,39 @@ class FlickemonEngine {
             return;
         }
         if (this.cloudPushTimer) return; // already coalescing
+        this.armCloudPush(CLOUD_PUSH_DEBOUNCE_MS);
+    }
+
+    /** Sets the one push timer to go off in `ms`, replacing any already set. */
+    armCloudPush(ms) {
+        if (this.cloudPushTimer) clearTimeout(this.cloudPushTimer);
+        this.cloudPushDueAt = Date.now() + ms;
         this.cloudPushTimer = setTimeout(() => {
             this.cloudPushTimer = null;
+            this.cloudPushDueAt = 0;
             this.flushCloud();
-        }, CLOUD_PUSH_DEBOUNCE_MS);
+        }, ms);
+    }
+
+    /**
+     * Playback here has paused or ended: push soon rather than on the slow
+     * timer. See PLAYBACK_STOP_PUSH_MS.
+     *
+     * The push carries every stretch played here (see marksForCloud), so a
+     * second computer the student moves to -- or one already open on the same
+     * course -- learns what this one watched before it can take it for
+     * studying done elsewhere. A push already due sooner is left alone, and a
+     * payload that has not changed is still never written.
+     */
+    notePlaybackStopped() {
+        if (!this.isLoaded) return;
+        if (this.cloudSignedIn !== true && !this.gameState.ownerUid) return;
+        const now = Date.now();
+        const at = Math.max(now + PLAYBACK_STOP_PUSH_MS,
+                            (this.lastCloudPushAt || 0) + PLAYBACK_STOP_PUSH_SPACING_MS);
+        if (this.cloudPushTimer && this.cloudPushDueAt && this.cloudPushDueAt <= at) return;
+        this.cloudDirty = true;
+        this.armCloudPush(at - now);
     }
 
     /** Manual "Sync now" from Settings: pull, then push. */
@@ -2257,6 +2414,15 @@ class FlickemonEngine {
         const state = this.gameState;
         return this.withSaveLock(async () => {
             const stored = await this.readStoredSave(key);
+            if (this.runConflict(stored, state)) {
+                // Another tab holds a different run of this slot -- most often
+                // because an administrator deleted it there. Written over, the
+                // deleted game came back on this computer at the next reload.
+                // The cloud says which run is current, and this tab writes
+                // only once it is in that one.
+                this.checkGeneration().then(() => { if (this.gameState === state) this.writeLocal(); });
+                return;
+            }
             this.mergeFlickAccounting(stored, state);
             const owedBefore = debtOf(state.expDebtLedger);
             this.mergeStoredDebt(stored, state);
@@ -2264,6 +2430,33 @@ class FlickemonEngine {
             // Another tab's catch, now ours too: the widget has to say so.
             if (state === this.gameState && debtOf(state.expDebtLedger) !== owedBefore) this.emitState();
         }).catch(err => console.warn('[Flickémon] Local save failed:', err));
+    }
+
+    /**
+     * Whether `stored` -- this slot as another tab last wrote it -- is a run
+     * this tab's `state` is not in, and this tab cannot tell it is the current
+     * one. Another student's save is not a conflict: that is the
+     * shared-computer guard's business.
+     *
+     * The run this device heard the cloud confirm later is current: a deleted
+     * run is never confirmed after its delete. Otherwise the cloud is asked
+     * (checkGeneration), and its answer stands until the other copy is
+     * confirmed again. A tab that cannot reach the cloud then writes as it
+     * always did, rather than never saving again.
+     */
+    runConflict(stored, state = this.gameState) {
+        if (!stored || typeof stored !== 'object' || !state || stored === state) return false;
+        if ((stored.ownerUid || null) !== (state.ownerUid || null)) return false;
+        const theirs = typeof stored.saveGeneration === 'string' && stored.saveGeneration
+            ? stored.saveGeneration : null;
+        const mine = state.saveGeneration || null;
+        if (!theirs || theirs === mine) return false;
+        const myAt = Number(state.saveGenerationAt) || 0;
+        const theirAt = Number(stored.saveGenerationAt) || 0;
+        if (myAt > theirAt) return false;
+        const askedSince = Boolean(this.generationCheckedAt) && this.generationCheckedAt >= theirAt
+            && this.generationCheckedFor === mine;
+        return !askedSince;
     }
 
     /**
@@ -2350,7 +2543,7 @@ class FlickemonEngine {
         const marks = isMap(state.flickSeen) ? state.flickSeen : (state.flickSeen = {});
         if (isMap(stored.flickSeen)) {
             for (const [key, pos] of Object.entries(stored.flickSeen)) {
-                if (!Number.isFinite(pos) || pos < 0 || pos > MAX_LECTURE_SEC) continue;
+                if (!Number.isFinite(pos) || pos < 0 || pos > MAX_LECTURE_SEC || !isFlickKey(key)) continue;
                 if (!(marks[key] >= pos)) marks[key] = pos;
             }
         }
@@ -2382,7 +2575,7 @@ class FlickemonEngine {
         const own = this.ownSessions || new Set();
         const settled = this.flickSettledAt || new Map();
         for (const [key, span] of Object.entries(stored.flickPlayedHere)) {
-            if (!isMap(span)) continue;
+            if (!isMap(span) || !isFlickKey(key)) continue;
             const at = Number.isFinite(span.at) && span.at >= 0 && span.at <= now ? span.at : 0;
             const ours = isMap(here[key]) ? here[key] : null;
 
@@ -4774,6 +4967,80 @@ class FlickemonEngine {
         (this.flickSettledAt || (this.flickSettledAt = new Map())).set(key, at);
     }
 
+    /**
+     * Records which lectures this page has seen move. A lecture first seen now
+     * counts as moving now: nothing on the page says how long it has been where
+     * it is. Only a new furthest position counts, so a page flickering between
+     * an old and a new record of the same lecture is not mistaken for playback.
+     */
+    noteFlickMovement(positions, now) {
+        for (const [key, { playedSec }] of positions) {
+            const live = this.flickLive.get(key);
+            if (!live) this.flickLive.set(key, { top: playedSec, movedAt: now });
+            else if (playedSec > live.top) { live.top = playedSec; live.movedAt = now; }
+        }
+    }
+
+    /**
+     * Whether rises in these lectures must wait, and until when. Null pays.
+     *
+     * A rise this device did not play is either a phone's, or another computer
+     * that also runs Flickémon -- a desktop at home, a second Chrome profile --
+     * which earned it live already and says so only in what it pushes. Flick's
+     * page shows that computer's progress the moment it is posted; its push
+     * comes minutes later. Paid on sight, everything watched on one computer
+     * was paid again on the other as "studied on another device".
+     *
+     * So a rise waits for two things. The lecture must stop moving for
+     * FLICK_STABLE_MS, as seen from here: nobody is playing it any more. And
+     * when signed in, the cloud must answer a look begun FLICK_PUSH_GRACE_MS
+     * after it stopped, by which time a computer that played it has pushed
+     * (see notePlaybackStopped) and its marks have been merged into these. If
+     * they cover the rise, there is nothing left to pay.
+     *
+     * Studying elsewhere is paid a minute or two later than it was, which no
+     * one waiting on it will notice. Signed out, there is no other computer to
+     * hear from, and only the first condition applies.
+     */
+    flickHold(keys, now) {
+        let movedAt = 0;
+        for (const key of keys) {
+            const live = this.flickLive.get(key);
+            movedAt = Math.max(movedAt, live ? live.movedAt : now);
+        }
+        const stableAt = movedAt + this.config.FLICK_STABLE_MS;
+        if (now < stableAt) return { recheckAt: stableAt };
+
+        const needsCloud = this.cloudSignedIn === true
+            || (this.cloudSignedIn === undefined && Boolean(this.gameState.ownerUid));
+        if (needsCloud && !(this.lastCloudPullStartedAt >= movedAt + this.config.FLICK_PUSH_GRACE_MS)) {
+            this.requestConfirmingPull();
+            // The pull reads again itself when it lands; this is the fallback
+            // for one that never does.
+            return { recheckAt: now + this.config.FLICK_HARVEST_INTERVAL_MS };
+        }
+        return null;
+    }
+
+    /**
+     * Looks at the cloud for a reading that is waiting on it, then reads Flick
+     * again. One at a time, and not more than twice a minute.
+     */
+    requestConfirmingPull() {
+        const now = Date.now();
+        if (this.confirmingPull || now - (this.lastConfirmingPullAt || 0) < 30000) return;
+        this.lastConfirmingPullAt = now;
+        this.confirmingPull = this.pullFromCloud()
+            .catch(() => false)
+            .then(answered => {
+                if (answered && typeof window !== 'undefined'
+                    && typeof window.flickemonHarvestProgress === 'function') {
+                    window.flickemonHarvestProgress({ force: true });
+                }
+            })
+            .finally(() => { this.confirmingPull = null; });
+    }
+
     /** The flickPlayedHere key that holds a whole course. Hashed like every mark. */
     async courseHereKey(course) {
         // No real lecture has an empty title -- parseLecture drops those -- so
@@ -4798,6 +5065,9 @@ class FlickemonEngine {
      * student has been studying and when -- into cloud storage to solve a
      * problem that never needed the titles at all. Twelve hex is ample: this
      * only has to distinguish lectures within one student's own save.
+     *
+     * The course is the course page's own name, never the document's first
+     * title, and the leading "k" says so; see isFlickKey.
      */
     async flickKey(course, lecture) {
         const raw = [course || '', lecture.title || '',
@@ -4806,11 +5076,11 @@ class FlickemonEngine {
             // Never in Chrome; keeps the parser usable in a bare test runner.
             let h = 5381;
             for (let i = 0; i < raw.length; i++) h = ((h * 33) ^ raw.charCodeAt(i)) >>> 0;
-            return 'x' + h.toString(16);
+            return 'kx' + h.toString(16);
         }
         const bytes = new TextEncoder().encode(raw);
         const digest = await crypto.subtle.digest('SHA-256', bytes);
-        return Array.from(new Uint8Array(digest).slice(0, 6))
+        return 'k' + Array.from(new Uint8Array(digest).slice(0, 6))
             .map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
@@ -4835,11 +5105,21 @@ class FlickemonEngine {
     async creditFlickProgress(reading, now = Date.now()) {
         if (!this.gameState.hasStarted) return null;
         if (!reading || !Array.isArray(reading.lectures) || !reading.lectures.length) return null;
+        // A page cut off from a reloaded extension can neither see what the
+        // other tabs played nor keep what it settles, so it pays nothing.
+        if (!this.extensionConnected()) return null;
 
         return this.withSaveLock(async () => {
             const key = this.slotStorageKey(this.activeSlot);
             const state = this.gameState;
-            this.mergeFlickAccounting(await this.readStoredSave(key), state);
+            const stored = await this.readStoredSave(key);
+            // Another tab is in a different run of this slot. Read again once
+            // the cloud has said which run this tab belongs in.
+            if (this.runConflict(stored, state)) {
+                this.checkGeneration();
+                return null;
+            }
+            this.mergeFlickAccounting(stored, state);
             const result = await this.settleFlickReading(reading, now);
             if (this.gameState === state && typeof chrome !== 'undefined' && chrome.storage
                 && chrome.storage.local) {
@@ -4881,12 +5161,28 @@ class FlickemonEngine {
         // This course is being played here under a lecture that could not be
         // named. See recordPlayedHere.
         const courseKey = await this.courseHereKey(reading.course);
+
+        // A lecture is open in this page's player, and the player is one the
+        // extension cannot follow -- a YouTube lecture plays in an iframe, with
+        // no <video> to watch (see FlickProgress.playerObservable). It is being
+        // played here if anywhere, and with no stretch to say how far, the
+        // course is held for it exactly as for a lecture that cannot be named:
+        // its progress is this device's and is never paid. Held in the save,
+        // so the other Flick tabs on this computer hold it too.
+        if (reading.open && reading.open.title && reading.observable === false) {
+            const held = here[courseKey] && typeof here[courseKey] === 'object' ? here[courseKey] : {};
+            if (!held.claims || typeof held.claims !== 'object' || Array.isArray(held.claims)) held.claims = {};
+            held.claims[''] = true;
+            held.at = now;
+            here[courseKey] = held;
+        }
         const wholeCourse = Object.prototype.hasOwnProperty.call(here, courseKey)
             ? here[courseKey] : null;
 
-        let riseSec = 0;
-        let settled = false;
-        const advance = [];
+        // What each lecture's reading means, worked out before anything is
+        // changed: a reading that is held back below has to leave every rise
+        // exactly where it found it.
+        const plans = [];
         for (const [key, { playedSec, durationSec, from: readAs }] of positions) {
             const known = Object.prototype.hasOwnProperty.call(marks, key);
             const span = Object.prototype.hasOwnProperty.call(here, key) ? here[key] : null;
@@ -4898,6 +5194,7 @@ class FlickemonEngine {
             // as a rise that looks like somebody else's.
             if (span || wholeCourse) {
                 const mark = known ? marks[key] : playedSec;
+                let rise = 0;
                 if (span && !wholeCourse) {
                     // Only what lies outside the stretch happened elsewhere:
                     // below where this device resumed, or past where it stopped.
@@ -4908,9 +5205,8 @@ class FlickemonEngine {
                     if (readAs === 'complete' && top >= 0.95 * durationSec) top = Infinity;
                     const covered = Math.max(0, Math.min(playedSec, top)
                         - Math.max(mark, span.from - FLICK_ROUNDING_SEC));
-                    riseSec += Math.max(0, playedSec - mark - covered);
+                    rise = Math.max(0, playedSec - mark - covered);
                 }
-                marks[key] = Math.max(mark, playedSec, span ? span.to : 0);
                 // The stretch itself is let go once Flick's page has caught up
                 // with it. The mark is in the player's own seconds, and Flick
                 // renders a position rounded -- up to a minute high, and as the
@@ -4921,13 +5217,20 @@ class FlickemonEngine {
                 // page that never catches up -- the student went back and
                 // stopped there -- lets go once the player has been still for
                 // as long as an unnamed course is held.
-                const caughtUp = playedSec >= (span ? span.to : 0) - FLICK_ROUNDING_SEC
+                //
+                // "Caught up" only counts once the player has been still for
+                // FLICK_LET_GO_QUIET_MS. A pause redraws the player, and that
+                // redraw is a reading -- taken before the pause's own post
+                // reaches the page, while the post before it, rounded up, can
+                // already pass for caught up. Let go there, the final post
+                // arrived a moment later up to a minute higher, or as a
+                // checkmark for a lecture paused past 95%, and was paid as
+                // somebody else's: the "1 minute on another device".
+                const still = Boolean(span) && now - (span.at || 0) >= this.config.FLICK_LET_GO_QUIET_MS;
+                const caughtUp = (still && playedSec >= span.to - FLICK_ROUNDING_SEC)
                     || now - ((span && span.at) || 0) >= this.config.FLICK_UNIDENTIFIED_SETTLE_MS;
-                if (span && (wholeCourse || caughtUp)) {
-                    this.noteSettled(key, now);
-                    delete here[key];
-                }
-                settled = true;
+                plans.push({ key, kind: 'here', rise, mark: Math.max(mark, playedSec, span ? span.to : 0),
+                             letGo: Boolean(span && (wholeCourse || caughtUp)) });
                 continue;
             }
 
@@ -4935,11 +5238,36 @@ class FlickemonEngine {
             // opening a course for the first time would bank a whole semester of
             // watching that happened before any of this existed.
             if (!known) {
-                marks[key] = playedSec;
+                plans.push({ key, kind: 'new', rise: 0, mark: playedSec });
                 continue;
             }
-            const rise = playedSec - marks[key];
-            if (rise > 0) { riseSec += rise; advance.push([key, playedSec]); }
+            plans.push({ key, kind: 'rise', rise: Math.max(0, playedSec - marks[key]), played: playedSec });
+        }
+
+        this.noteFlickMovement(positions, now);
+        const baseline = first || this.gameState.flickRebaseline === true;
+        const rising = plans.filter(p => p.rise > 0).map(p => p.key);
+        const hold = !baseline && rising.length ? this.flickHold(rising, now) : null;
+
+        let riseSec = 0;
+        let settled = false;
+        const advance = [];
+        for (const plan of plans) {
+            // Held: everything that would pay stays exactly as it is, to be
+            // read again. What pays nothing still settles.
+            if (hold && plan.rise > 0) continue;
+            if (plan.kind === 'rise') {
+                if (plan.rise > 0) { riseSec += plan.rise; advance.push([plan.key, plan.played]); }
+                continue;
+            }
+            marks[plan.key] = plan.mark;
+            if (plan.kind === 'new') continue;
+            riseSec += plan.rise;
+            if (plan.letGo) {
+                this.noteSettled(plan.key, now);
+                delete here[plan.key];
+            }
+            settled = true;
         }
         // Let the course go once the player has been still long enough for
         // everything it did to have reached this page.
@@ -4950,6 +5278,11 @@ class FlickemonEngine {
         }
 
         this.pruneFlickSeen();
+
+        if (hold) {
+            if (settled) await this.saveGameState();
+            return { credited: 0, exp: 0, reason: 'holding', recheckAt: hold.recheckAt };
+        }
 
         if (first || this.gameState.flickRebaseline) {
             // Nothing to measure a rise against yet. Start the clock instead,
