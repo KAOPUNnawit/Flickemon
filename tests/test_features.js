@@ -957,6 +957,7 @@ const setDebt=(n)=>{ e.gameState.expDebtLedger={test:{owed:n,paid:0}}; e.gameSta
     const fs=require('fs');
     const ui=fs.readFileSync(ROOT + 'content/flickemon-ui.js','utf8');
     const pvp=fs.readFileSync(ROOT + 'content/flickemon-pvp.js','utf8');
+    const scene=fs.readFileSync(ROOT + 'content/flickemon-battle-scene.js','utf8');
     const trade=fs.readFileSync(ROOT + 'content/flickemon-trade.js','utf8');
     const css=fs.readFileSync(ROOT + 'content/styles.css','utf8');
 
@@ -979,7 +980,7 @@ const setDebt=(n)=>{ e.gameState.expDebtLedger={test:{owed:n,paid:0}}; e.gameSta
     check('the Game Hub partner shows it',
           /partner-big-name[\s\S]{0,420}badge-legendary/.test(ui));
     check('the dex marks caught legendaries', /pokedex-num[^`]*isLegendary/.test(ui));
-    check('PVP nameplates show it', pvp.includes('pvp-rarity') && pvp.includes('rarity(foe)'));
+    check('battle nameplates show it', /c\.legendary \?/.test(scene) && scene.includes('marksHtml(c)'));
     check('a trade offer shows it', /trade-slot-name[\s\S]{0,220}isLegendary/.test(trade));
 
     // Two independent conditionals in the party row, not one ternary choosing

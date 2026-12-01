@@ -200,6 +200,7 @@ console.log('\n=== the ตัวซีเคร็ท tag ===');
     const read = f => fs.readFileSync(ROOT + f, 'utf8');
     const ui = read('content/flickemon-ui.js');
     const pvp = read('content/flickemon-pvp.js');
+    const scene = read('content/flickemon-battle-scene.js');
     const trade = read('content/flickemon-trade.js');
     const css = read('content/styles.css');
 
@@ -237,7 +238,7 @@ console.log('\n=== the ตัวซีเคร็ท tag ===');
     check('the Game Hub partner shows it',
           /partner-big-name[\s\S]{0,420}badge-custom/.test(ui));
     check('PVP line-up rows show it', /pvp-rarity custom/.test(pvp));
-    check('PVP nameplates show it', /c\.custom \?/.test(pvp));
+    check('battle nameplates show it', /c\.custom \?/.test(scene));
     check('a trade offer shows it', /trade-slot-name[\s\S]{0,220}isCustom/.test(trade));
     check('and a trade preview row too', /Lv\$\{pk\.level\}[\s\S]{0,60}isCustom/.test(trade));
 

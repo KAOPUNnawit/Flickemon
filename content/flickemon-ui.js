@@ -402,7 +402,7 @@ class FlickemonUI {
                             ${boltSvg}<span class="mode-seg-label">EXP</span>
                         </button>
                     </div>
-                    <button class="pvp-header-btn" title="Battle another trainer">${swordsSvg}<span class="pvp-header-label">PVP</span></button>
+                    <button class="pvp-header-btn" title="Battle the CPU or another trainer">${swordsSvg}<span class="pvp-header-label">Battle</span></button>
                     <button class="trade-header-btn" title="Trade with another trainer">${tradeSvg}<span class="pvp-header-label">Trade</span></button>
                     <button class="friends-header-btn" title="Friends — see who is studying today">${friendsSvg}<span class="pvp-header-label">Friends</span></button>
                     <button class="board-header-btn" title="Leaderboard — today's top students by EXP">${trophySvg}<span class="pvp-header-label">Leaderboard</span></button>
@@ -668,6 +668,12 @@ class FlickemonUI {
         if (!window.FlickemonFriends) return;
         if (!this.friends) this.friends = new window.FlickemonFriends(this.engine, this);
         this.friends.open();
+    }
+
+    moveEditor() {
+        if (!window.FlickemonMoveEditor) return null;
+        if (!this.moveEditorScreen) this.moveEditorScreen = new window.FlickemonMoveEditor(this.engine, this);
+        return this.moveEditorScreen;
     }
 
     leaderboardScreen() {
@@ -1448,6 +1454,8 @@ class FlickemonUI {
                                                 : ''}</span>
                                     </div>
                                     <div class="party-row-actions">
+                                        <button class="row-btn moves-btn" data-instance="${pk.instanceId}"
+                                                title="Choose the four moves ${esc(this.nameOf(pk))} battles with">Moves</button>
                                         <button class="row-btn rename-btn party-rename-btn"
                                                 data-instance="${pk.instanceId}"
                                                 title="Give ${esc(this.nameOf(pk))} a nickname" aria-label="Rename">${pencilSvg}</button>
@@ -1514,6 +1522,12 @@ class FlickemonUI {
                                 .find(pk => pk.instanceId === instanceId);
                             this.showMegaOverlay(res.scene, member);
                         }
+                    });
+                });
+                content.querySelectorAll('.moves-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.moveEditor()?.open(btn.dataset.instance, { onClose: () => renderTab('party') });
                     });
                 });
                 content.querySelectorAll('.party-rename-btn').forEach(btn => {
@@ -2754,10 +2768,15 @@ class FlickemonUI {
                     <p class="guide-note">Both are cosmetic. A shiny fights exactly like any other
                     of its species; the point is that it is rare and it is yours.</p>`)}
 
-                ${section('PVP', `
-                    <p>Share your 6-digit code with another trainer. Turn-based, with real type
-                    matchups, and no items.</p>
+                ${section('Battles', `
+                    <p>Press <strong>Battle</strong> at the top. Turn-based, with real type
+                    matchups, and no items. Fight the <strong>CPU</strong> any time — its team
+                    matches yours in level and strength — or share your 6-digit code and fight
+                    another trainer (PVP, needs an account).</p>
                     ${rows((c.PVP_MODES || []).map(m => [m.label, `${m.blurb} Reward lasts ${m.rewardLabel}.`]))}
+                    <p><strong>Moves:</strong> every Pokémon fights with four. Choose them under
+                    Game Hub → Party → <b>Moves</b>, or tap a Pokémon in the battle lobby. It can
+                    learn moves of its own types and Normal moves, and stronger ones as it levels.</p>
                     <p><strong>Winning</strong> grants one of three boosts at random:</p>
                     ${rows(Object.values(c.REWARDS || {}).map(k => {
                         const info = c.REWARD_INFO[k];
@@ -2767,7 +2786,8 @@ class FlickemonUI {
                     it is running grants nothing. That is deliberate: the way to use a boost is
                     to go back to a lecture, not to queue for another match.
                     ${c.PVP_LOSS_LOCKOUT_MS ? `Losing costs you ${mins(c.PVP_LOSS_LOCKOUT_MS)} minutes of prizes — you can
-                    still battle, but nothing pays out until that runs down.` : ''}</p>`)}
+                    still battle, but nothing pays out until that runs down.` : ''} The CPU pays the
+                    same prizes and costs the same when you lose, and running away counts as a loss.</p>`)}
 
                 ${section('Trading', `
                     <p>The same 6-digit code. Both trainers put one Pokémon on the table, both
@@ -2792,10 +2812,18 @@ class FlickemonUI {
                         ['Streaks', 'Days in a row with any progress. Yesterday still counts today, so a streak never breaks before you have had the chance to study.'],
                         ['The day', 'Resets at midnight Bangkok time, the same moment for everyone.'],
                     ])}
-                    <p class="guide-note">The <b>global board</b> is separate and off unless you
-                    join it. Joining shows your username — or the first three letters of your
-                    email if you have not set one — with today's EXP and your streak, to every
-                    signed-in student. Nothing else, and leaving removes your row entirely.</p>`)}
+                    `)}
+
+                ${section('Leaderboard', `
+                    <p>Press <strong>🏆 Leaderboard</strong> at the top. It ranks students by the
+                    EXP their Pokémon earned <strong>today</strong>, and everyone starts again from
+                    zero at midnight. You are not on it until you join: you are asked once, right
+                    after choosing your first Pokémon, and you can join or leave from the
+                    Leaderboard screen any time.</p>
+                    <p class="guide-note">Joining shows the name you pick — or the first three
+                    letters of your email if you leave it empty — with today's EXP, levels gained
+                    and your streak, to every signed-in student. Nothing else, and leaving removes
+                    your row entirely.</p>`)}
 
                 ${section('Your progress', `
                     <p>Everything is saved to your account and follows you to any device you sign

@@ -47,21 +47,21 @@ const R=f=>fs.readFileSync(ROOT + ''+f,'utf8');
 
   console.log('\n=== Mega Evolve, on the battle screen ===');
   {
-    // Source assertions, not behaviour: the mechanic itself is proved in
-    // test_pvp_match.js. What matters here is that the button exists, is
-    // reachable, and cannot be pressed in the states where it must not be.
+    // Source assertions on the gate; the button itself is driven in
+    // test_battle_scene.js and through a whole PVP battle in test_pvp_flow.js.
     // Comments are stripped first -- prose about a rule has satisfied one of
     // these checks before now.
-    const p = R('content/flickemon-pvp.js')
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const p = strip(R('content/flickemon-pvp.js'));
+    const scene = strip(R('content/flickemon-battle-scene.js'));
 
-    check('the button exists', /pvp-mega-btn/.test(p));
-    check('it is drawn only when it can be used', /canMegaNow\(\)\s*\?/.test(p));
-    check('arming does not send anything', /this\.megaArmed = !this\.megaArmed/.test(p));
-    check('the move carries it', /action\.mega = true/.test(p));
+    check('the button exists', /bs-mega/.test(scene));
+    check('it is drawn only when it can be used', /opts\.canMega \?/.test(scene) && /canMega: this\.canMegaNow\(\)/.test(p));
+    check('arming does not send anything', /\[data-mega\]'[^\n]*megaArmed: !opts\.megaArmed/.test(scene));
+    check('the move carries it', /if \(opts\.megaArmed && opts\.canMega\) action\.mega = true/.test(scene));
 
     // Four conditions, and every one of them matters:
-    const gate = p.slice(p.indexOf('canMegaNow()'), p.indexOf('canMegaNow()') + 400);
+    const gate = p.slice(p.indexOf('canMegaNow() {'), p.indexOf('canMegaNow() {') + 400);
     check('needs a stone', /me\.megaKey/.test(gate));
     check('not already transformed', /megaOn !== true/.test(gate));
     check('not fainted', /me\.hp > 0/.test(gate));
@@ -74,38 +74,21 @@ const R=f=>fs.readFileSync(ROOT + ''+f,'utf8');
     check('no separate used-flag on the document',
         !/hostMegaUsed|guestMegaUsed/.test(p));
 
-    // A poll between drawing the button and pressing a move can change the
-    // answer, so the render is not trusted at send time.
+    // The menu is drawn once per turn, so availability is checked again when
+    // the move is sent rather than trusted from the drawing.
     check('availability is re-checked when the move is sent',
-        /this\.megaArmed && this\.canMegaNow\(\)/.test(p));
+        /a\.mega && !this\.canMegaNow\(\)/.test(p));
 
-    // Armed state is per-turn. Left set, it would spend the battle's one Mega
-    // Evolution on a turn its owner never armed. Sliced by method rather than
-    // matched with a window, which quietly depended on how long the comments
-    // in between happened to be.
-    const method = (name, end) => {
-      const at = p.indexOf(name);
-      return at < 0 ? '' : p.slice(at, end ? p.indexOf(end, at) : at + 1200);
-    };
-    check('a new battle starts unarmed',
-        /megaArmed = false/.test(method('async open()', 'renderLobby();')));
-    check('and so does every turn after the first',
-        /megaArmed = false/.test(method('commitLocal(battle, next)', 'renderBattle();')));
-    check('including one resolved by the opponent',
-        /megaArmed = false/.test(method('lastTurnRendered = st.turn', 'renderBattle();')));
-
-    check('and the flash plays once per Pokémon, not per render',
-        /megaFlashed/.test(p) && /just-megaed/.test(p));
+    // Armed state belongs to one menu: every menu PVP draws starts unarmed,
+    // and only the button flips it.
+    check('every turn starts unarmed', !/megaArmed:\s*true/.test(p) && !/megaArmed/.test(p));
+    check('the transformation is animated once, from its own event', /case 'mega':/.test(scene)
+        && /Mega Evolved into/.test(R('content/flickemon-battle.js')));
 
     const css = R('content/styles.css');
-    check('the button is styled', /\.pvp-mega-btn\b/.test(css));
-    check('the armed state is visible', /\.pvp-mega-btn\.armed/.test(css));
-    check('the transformation flashes', /\.pvp-sprite\.just-megaed/.test(css));
-    // The block that mentions it, whichever one that is -- not a fixed window
-    // whose reach depends on the length of the comments inside it.
-    const rm = css.split('@media (prefers-reduced-motion').find(b => /just-megaed/.test(b));
-    check('reduced motion turns the flash off', Boolean(rm));
-    check('and the armed pulse too', Boolean(rm) && /pvp-mega-btn\.armed/.test(rm));
+    check('the button is styled', /\.bs-mega\b/.test(css));
+    check('the armed state is visible', /\.bs-mega\.armed/.test(css));
+    check('reduced motion skips the animations', /if \(!el \|\| typeof el\.animate !== 'function' \|\| this\.reduced/.test(scene));
   }
 
   console.log('\n=== shinies are marked everywhere a Pokémon is drawn ===');
@@ -115,19 +98,20 @@ const R=f=>fs.readFileSync(ROOT + ''+f,'utf8');
 
     // Each of these draws a Pokémon at small size, where the sprite alone does
     // not say "shiny" -- a shiny Gyarados is just a red Gyarados at 48px.
-    const drawn = ['pvp-team-chip', 'pvp-bench-mon', 'pvp-roster-sprite'];
+    const drawn = ['pvp-team-chip', 'pvp-roster-sprite'];
     for (const cls of drawn) {
       const at = p.indexOf(cls);
       check(`${cls} marks shiny`, at > 0 && /is-shiny/.test(p.slice(at - 60, at + 260)),
           'the sprite is right but nothing says it is shiny');
     }
-    check('the battle sprites do too', /my-sprite\$\{me\.shiny/.test(p.replace(/\s+/g, ''))
-        || /me\.shiny \? ' is-shiny'/.test(p));
-    check('and the nameplates carry the ✦', /pvp-rarity shiny/.test(p));
+    const scene = R('content/flickemon-battle-scene.js');
+    check('the battle bench marks shiny', /bs-bench-mon\$\{c\.shiny \? ' is-shiny'/.test(scene));
+    check('the battle sprites do too', /classList\.toggle\('is-shiny', c\.shiny === true\)/.test(scene));
+    check('and the nameplates carry the ✦', /bs-mark shiny/.test(scene));
 
     const css = R('content/styles.css');
     check('chips and bench have a shiny treatment',
-        /\.pvp-team-chip\.is-shiny/.test(css) && /\.pvp-bench-mon\.is-shiny/.test(css));
+        /\.pvp-team-chip\.is-shiny/.test(css) && /\.bs-bench-mon\.is-shiny/.test(css));
 
     // The rule that was overturned when team sizes were made exact. The copy
     // saying otherwise was unreachable, but a future reader would believe it.

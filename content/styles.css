@@ -283,9 +283,6 @@
     --type-fighting: #c22e28;
 }
 
-
-
-
 /* ────────────────────────── Injected Cards ────────────────────────── */
 
 /*
@@ -865,7 +862,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .partner-big-sprite.is-shiny, .pvp-sprite.is-shiny { animation: none; }
+    .partner-big-sprite.is-shiny { animation: none; }
     .starter-card.selected .starter-card-img { animation: none; }
     .starter-detail-inner { animation: none; }
     .starter-card:hover, .gen-tab-btn:hover, .starter-confirm-btn:hover:not(:disabled) { transform: none; }
@@ -1773,7 +1770,6 @@
 
 /* Party List */
 
-
 /* Pokédex Grid */
 .flickemon-pokedex-grid {
     display: grid;
@@ -1988,7 +1984,6 @@
 .catch-now-result { display: none; margin: 0; font-size: 0.72rem; color: var(--flick-danger); }
 .catch-now-result.visible { display: block; }
 
-
 /* The header gets tight on narrow widgets — drop to just the icon. */
 @media (max-width: 420px) {
     .mode-toggle-label { display: none; }
@@ -2102,8 +2097,7 @@
     0%, 100% { filter: drop-shadow(0 0 3px var(--flick-shiny)); }
     50%      { filter: drop-shadow(0 0 9px var(--flick-shiny)); }
 }
-.partner-big-sprite.is-shiny,
-.pvp-sprite.is-shiny { animation: shiny-twinkle 2.6s ease-in-out infinite; }
+.partner-big-sprite.is-shiny { animation: shiny-twinkle 2.6s ease-in-out infinite; }
 
 .badge-shiny {
     background: var(--flick-shiny);
@@ -2125,24 +2119,13 @@
     0%, 100% { filter: drop-shadow(0 0 4px var(--flick-mega-glow)); }
     50%      { filter: drop-shadow(0 0 13px var(--flick-mega-glow)); }
 }
-.partner-big-sprite.is-mega,
-.pvp-sprite.is-mega { animation: mega-pulse 2.2s ease-in-out infinite; }
+.partner-big-sprite.is-mega { animation: mega-pulse 2.2s ease-in-out infinite; }
 
 /* A shiny mega gets the mega treatment: two competing drop-shadows read as a
    rendering fault, and mega is the rarer statement of the two. */
-.partner-big-sprite.is-shiny.is-mega,
-.pvp-sprite.is-shiny.is-mega { animation: mega-pulse 2.2s ease-in-out infinite; }
+.partner-big-sprite.is-shiny.is-mega { animation: mega-pulse 2.2s ease-in-out infinite; }
 
 .pvp-rarity.mega { color: var(--flick-mega); }
-
-/* A combatant whose art this build does not have — someone else's custom
-   Pokémon. The stats travelled with it, so the battle is right; only the
-   picture is missing, and a silhouette says that better than a broken icon. */
-.pvp-sprite.sprite-missing {
-    background: var(--flick-fill);
-    border: 2px dashed var(--flick-border);
-    border-radius: 10px;
-}
 
 /* Stones held, listed under the level on a party row. */
 .party-row-stones {
@@ -2176,13 +2159,8 @@
 .admin-stone-result.bad { color: var(--flick-danger); }
 
 @media (prefers-reduced-motion: reduce) {
-    .partner-big-sprite.is-mega, .pvp-sprite.is-mega,
-    .partner-big-sprite.is-shiny.is-mega, .pvp-sprite.is-shiny.is-mega { animation: none; }
-    /* The Mega Evolve button's pulse and the transformation burst. Both are
-       decoration on top of a state that is already stated in words — the
-       button says MEGA READY and the log says what happened — so removing
-       them costs nothing. */
-    .pvp-mega-btn.armed, .pvp-sprite.just-megaed { animation: none; }
+    .partner-big-sprite.is-mega,
+    .partner-big-sprite.is-shiny.is-mega { animation: none; }
 }
 /* The third rarity tag, worn by every Pokémon from flickemon-custom.js. Unlike
    the other two it carries a word rather than a glyph: ★ and ✦ are read at a
@@ -2261,7 +2239,6 @@
 
 /* Keep the widget above any sticky/overlaying player chrome on the host page. */
 .flickemon-widget-card { position: relative; z-index: 2; }
-
 
 /* ────────────────────────── Battle Mode Switch (header) ────────────────────────── */
 
@@ -2394,7 +2371,6 @@
     }
 }
 
-
 /* ────────────────────────── PVP: 8-bit battle ──────────────────────────
    Pixel styling is deliberate: chunky borders, hard shadows, no anti-aliased
    curves, and image-rendering:pixelated so sprites stay crisp when scaled. */
@@ -2473,296 +2449,6 @@
 .signin-needed .signin-needed-btn { margin-top: 1rem; }
 .signin-needed .signin-needed-btn:disabled { opacity: 0.6; cursor: default; transform: none; }
 .signin-needed .signin-needed-note { margin-top: 1rem; font-size: 0.72rem; opacity: 0.8; }
-
-/* Field */
-.pvp-field {
-    position: relative;
-    border: 3px solid var(--flick-arena-ink);
-    box-shadow: 3px 3px 0 var(--flick-shadow-strong);
-    overflow: hidden;
-}
-
-/* The arena. A horizon two-thirds up, ground below it, and a haze band where
-   they meet — enough depth for the platforms to sit ON something rather than
-   float. All gradients: no image to load, no request to make. */
-.pvp-scene {
-    position: relative;
-    height: 250px;
-    overflow: hidden;
-    background: var(--flick-arena-sky-bot);
-}
-
-/* ── Sky: gradient, two banks of cloud, and a treeline sitting on the horizon.
-   Every layer is a gradient, so the whole arena still costs zero requests. ── */
-.pvp-sky {
-    position: absolute;
-    left: 0; right: 0; top: 0;
-    height: 39%;
-    background-image:
-        /* treeline lumps, bottoms parked on the horizon */
-        radial-gradient(ellipse 16% 34% at 10% 100%, var(--flick-arena-hill) 0 97%, transparent 100%),
-        radial-gradient(ellipse 22% 46% at 30% 100%, var(--flick-arena-hill) 0 97%, transparent 100%),
-        radial-gradient(ellipse 14% 28% at 48% 100%, var(--flick-arena-hill-far) 0 97%, transparent 100%),
-        radial-gradient(ellipse 26% 52% at 72% 100%, var(--flick-arena-hill) 0 97%, transparent 100%),
-        radial-gradient(ellipse 15% 30% at 92% 100%, var(--flick-arena-hill-far) 0 97%, transparent 100%),
-        /* cloud banks */
-        radial-gradient(ellipse 13% 20% at 18% 30%, var(--flick-arena-cloud) 0 72%, transparent 76%),
-        radial-gradient(ellipse 9% 15% at 27% 34%, var(--flick-arena-cloud) 0 72%, transparent 76%),
-        radial-gradient(ellipse 11% 17% at 66% 22%, var(--flick-arena-cloud) 0 72%, transparent 76%),
-        radial-gradient(ellipse 8% 13% at 74% 26%, var(--flick-arena-cloud) 0 72%, transparent 76%),
-        linear-gradient(180deg, var(--flick-arena-sky-top) 0%, var(--flick-arena-sky-bot) 100%);
-}
-
-/* ── Ground: a lit near field, furrows running to the horizon, and scrub ── */
-.pvp-ground {
-    position: absolute;
-    left: 0; right: 0; top: 39%; bottom: 0;
-    background-image:
-        /* scattered scrub, denser toward the viewer */
-        radial-gradient(ellipse 2.5% 6% at 8% 30%,  var(--flick-arena-scrub) 0 70%, transparent 74%),
-        radial-gradient(ellipse 2% 5% at 24% 52%,   var(--flick-arena-scrub) 0 70%, transparent 74%),
-        radial-gradient(ellipse 3% 7% at 58% 40%,   var(--flick-arena-scrub) 0 70%, transparent 74%),
-        radial-gradient(ellipse 2.5% 6% at 79% 66%, var(--flick-arena-scrub) 0 70%, transparent 74%),
-        radial-gradient(ellipse 2% 5% at 93% 34%,   var(--flick-arena-scrub) 0 70%, transparent 74%),
-        /* speckled grit */
-        repeating-radial-gradient(circle at 0 0,
-            var(--flick-arena-speck) 0 1px, transparent 1px 13px),
-        /* furrows, widening as they come forward */
-        repeating-linear-gradient(96deg,
-            var(--flick-arena-furrow) 0 1px, transparent 1px 22px),
-        /* light pooling in the near field */
-        radial-gradient(ellipse 90% 70% at 50% 100%,
-            var(--flick-arena-near) 0 55%, transparent 100%),
-        linear-gradient(180deg, var(--flick-arena-far) 0%, var(--flick-arena-near) 100%);
-}
-
-/* The horizon itself, plus a haze band so the two halves meet rather than
-   simply abut. */
-.pvp-scene::before {
-    content: '';
-    position: absolute;
-    left: 0; right: 0; top: 39%;
-    height: 10px;
-    transform: translateY(-5px);
-    background: linear-gradient(180deg,
-        transparent 0%, var(--flick-arena-line) 45%, var(--flick-arena-line) 55%, transparent 100%);
-    opacity: 0.45;
-}
-
-/* Corners pulled down so the eye lands on the two combatants. */
-.pvp-scene::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: radial-gradient(ellipse 78% 68% at 50% 50%,
-        transparent 55%, var(--flick-arena-vignette) 100%);
-}
-
-/* The platforms each combatant stands on. */
-.pvp-plate {
-    position: absolute;
-    border-radius: 50%;
-    /* Lit from above: a pale top face falling to the rim, and a hard bottom
-       edge so it reads as a raised disc rather than a painted oval. */
-    background:
-        radial-gradient(ellipse 70% 60% at 50% 28%,
-            var(--flick-arena-plate-top) 0 40%, transparent 72%),
-        var(--flick-arena-plate);
-    border-bottom: 3px solid var(--flick-arena-plate-edge);
-    box-shadow:
-        inset 0 -3px 0 var(--flick-arena-plate-edge),
-        0 3px 6px var(--flick-arena-shade);
-}
-/* Stacking, bottom to top: backdrop, horizon haze, vignette, platforms, then
-   the combatants. The vignette has to sit UNDER the sprites — over them it
-   would quietly dim the two things the screen exists to show. */
-.pvp-sky, .pvp-ground { z-index: 0; }
-.pvp-scene::before { z-index: 1; }
-.pvp-scene::after { z-index: 2; }
-.pvp-plate { z-index: 3; }
-.pvp-sprite, .pvp-plateinfo { z-index: 4; }
-
-.pvp-plate.foe-plate { right: 6%;  top: 92px;    width: 132px; height: 26px; }
-.pvp-plate.my-plate  { left: 4%;   bottom: 12px; width: 160px; height: 32px; }
-
-/* Sprites sit ON the platforms — the bottom edges are matched deliberately. */
-.pvp-sprite {
-    position: absolute;
-    image-rendering: pixelated;
-    filter: drop-shadow(0 3px 0 var(--flick-arena-shade));
-}
-.pvp-sprite.foe-sprite { right: 10%; top: 14px;    width: 96px;  height: 96px; }
-.pvp-sprite.my-sprite  { left: 8%;   bottom: 24px; width: 120px; height: 120px; }
-.pvp-sprite.sprite-missing { background: var(--flick-fill); border-radius: 8px; }
-
-/* Nameplates, on the opposite corner from their Pokémon.
-   
-   The foe's plate and YOUR Pokémon share the left side, so the plate has to
-   stay inside the top band: at four stacked rows it grew tall enough to cover
-   the Pokémon you are playing. Two rows and a height cap keep it there — the
-   cap matters because a long species name would otherwise wrap and undo it. */
-.pvp-plateinfo {
-    position: absolute;
-    width: 54%;
-    max-width: 260px;
-}
-/* overflow:hidden makes the cap real rather than advisory. If something ever
-   does grow past it, clipping a poké ball is a far better failure than
-   covering the Pokémon the player is trying to watch. */
-.pvp-plateinfo.foe-info { left: 8px;  top: 8px;    max-height: 88px; overflow: hidden; }
-.pvp-plateinfo.my-info  { right: 8px; bottom: 8px; max-height: 88px; overflow: hidden; }
-
-.pvp-plate-top {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: nowrap;
-}
-/* The name yields before anything else — a level or a status badge cut in half
-   tells you less than a truncated name does. */
-.pvp-mon-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.pvp-plate-marks { display: inline-flex; align-items: center; flex-shrink: 0; }
-.pvp-plate-marks:empty { display: none; }
-.pvp-hp-row {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin-top: 4px;
-}
-.pvp-hp-tag {
-    font-size: 0.5rem;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    color: var(--flick-arena-ink);
-    background: var(--flick-hp-warn);
-    border: 1px solid var(--flick-arena-ink);
-    padding: 0 3px;
-    line-height: 1.4;
-}
-
-@media (max-width: 460px) {
-    .pvp-scene { height: 214px; }
-    .pvp-sprite.foe-sprite { width: 76px; height: 76px; top: 12px; }
-    .pvp-sprite.my-sprite { width: 92px; height: 92px; bottom: 20px; }
-    .pvp-plate.foe-plate { top: 74px; width: 100px; height: 20px; }
-    .pvp-plate.my-plate { bottom: 10px; width: 120px; height: 24px; }
-    /* Narrower AND shorter: the two halves are closer together here, so the
-       plate has less room before it reaches the other trainer's Pokémon. */
-    .pvp-plateinfo { width: 56%; max-height: 74px; }
-    .pvp-mon-name { font-size: 0.74rem; }
-}
-
-.pvp-nameplate { order: 2; }
-.pvp-side.foe .pvp-sprite { order: 1; }
-
-.pvp-sprite { width: 96px; height: 96px; image-rendering: pixelated; }
-.pvp-sprite.my-sprite { width: 120px; height: 120px; }
-
-.pvp-nameplate {
-    padding: 5px 8px 6px;
-    background: var(--flick-arena-paper);
-    color: var(--flick-arena-ink);
-    border: 3px solid var(--flick-arena-ink);
-    border-radius: 4px;
-    box-shadow: 3px 3px 0 var(--flick-arena-drop);
-    font-family: "Courier New", monospace;
-}
-.pvp-mon-name { font-weight: 800; font-size: 0.82rem; color: var(--flick-arena-ink); }
-.pvp-mon-lv { font-size: 0.72rem; font-weight: 700; color: var(--flick-arena-ink); }
-.pvp-status { font-size: 0.55rem; font-weight: 800; padding: 1px 4px; margin-left: 5px; color: var(--flick-on-type); }
-.pvp-status.burn { background: var(--flick-burn); }
-.pvp-status.paralyze { background: var(--flick-para); color: var(--flick-on-type-dark); }
-.pvp-status.poison { background: var(--flick-pois); }
-.pvp-status.sleep { background: var(--flick-sleep); }
-.pvp-status.freeze { background: var(--flick-freeze); color: var(--flick-on-type-dark); }
-.pvp-status.toxic { background: var(--flick-toxic); }
-
-/* Stage changes, beside the status badge. Without these a +2 Attack is
-   invisible to the other player, and an invisible mechanic is one nobody
-   plays around. */
-.pvp-stage {
-    display: inline-block;
-    margin-bottom: 3px;
-    font-size: 0.52rem;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    padding: 1px 4px;
-    margin-left: 4px;
-    border-radius: 3px;
-    white-space: nowrap;
-}
-.pvp-stage.up { background: var(--flick-hp-ok); color: var(--flick-on-type-dark); }
-.pvp-stage.down { background: var(--flick-hp-low); color: var(--flick-on-type); }
-.pvp-stage.confused { background: var(--flick-confused); color: var(--flick-on-type); }
-
-/* What a move does, now that half of them deal no damage. */
-.pvp-move-hint {
-    font-size: 0.55rem;
-    color: var(--flick-text-muted);
-    line-height: 1.3;
-    overflow-wrap: anywhere;
-}
-.pvp-move.struggle {
-    grid-column: 1 / -1;
-    border-color: var(--flick-danger);
-    color: var(--flick-danger);
-}
-
-.pvp-hp { flex: 1; height: 8px; background: var(--flick-hp-empty); border: 2px solid var(--flick-arena-ink); }
-.pvp-hp-fill { height: 100%; transition: width 0.35s steps(8); }
-.pvp-hp-fill.ok { background: var(--flick-hp-ok); }
-.pvp-hp-fill.warn { background: var(--flick-hp-warn); }
-.pvp-hp-fill.low { background: var(--flick-hp-low); }
-.pvp-hp-num {
-    font-size: 0.6rem;
-    font-weight: 700;
-    color: var(--flick-arena-ink);
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-}
-
-/* Log */
-.pvp-log {
-    margin-top: 10px; padding: 10px;
-    min-height: 74px;
-    border: 3px solid var(--flick-text);
-    background: var(--flick-card-bg);
-    font-family: "Courier New", monospace;
-    font-size: 0.74rem; line-height: 1.6; color: var(--flick-text);
-}
-
-/* Moves */
-.pvp-moves { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
-.pvp-move {
-    display: flex; flex-direction: column; gap: 2px;
-    padding: 9px 10px; text-align: left; cursor: pointer;
-    border: 3px solid var(--flick-text);
-    background: var(--flick-card-bg); color: var(--flick-text);
-    font-family: "Courier New", monospace;
-    box-shadow: 3px 3px 0 var(--flick-shadow-strong);
-}
-.pvp-move:hover:not(:disabled) { transform: translate(1px,1px); box-shadow: 2px 2px 0 var(--flick-shadow-strong); }
-.pvp-move:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
-.pvp-move-name { font-weight: 800; font-size: 0.78rem; }
-.pvp-move-meta { font-size: 0.6rem; color: var(--flick-text-muted); }
-
-.pvp-turn {
-    margin-top: 10px; text-align: center;
-    font-family: "Courier New", monospace; font-size: 0.72rem; font-weight: 800;
-    letter-spacing: 0.1em; color: var(--flick-text-muted);
-}
-
-.pvp-result { text-align: center; padding: 1rem 0 0.25rem; }
-.pvp-result.win .pvp-8bit { color: var(--flick-success); }
-.pvp-result.lose .pvp-8bit { color: var(--flick-danger); }
-.pvp-result.draw .pvp-8bit { color: var(--flick-text-muted); }
 
 /* ── Format picker ── */
 .pvp-modes { display: flex; justify-content: center; gap: 6px; margin: 0.5rem 0 0.75rem; flex-wrap: wrap; }
@@ -2917,7 +2603,6 @@
 .pvp-reward.is-stone .pvp-8bit { color: var(--flick-mega); }
 .pvp-team-chip.is-mega img { filter: drop-shadow(0 0 5px var(--flick-mega-glow)); }
 .pvp-roster-sprite.is-mega { filter: drop-shadow(0 0 5px var(--flick-mega-glow)); }
-.pvp-bench-mon.is-mega { border-color: var(--flick-mega); }
 
 /* ── Shiny, everywhere a Pokémon is drawn small ──
 
@@ -2925,9 +2610,7 @@
    switch bench drew the shiny picture with nothing to say it was one, which at
    48px makes a shiny Gyarados just a red Gyarados. A glow rather than the
    twinkle animation: a strip of six chips all pulsing out of phase is noise. */
-.pvp-team-chip.is-shiny img,
-.pvp-bench-mon.is-shiny img { filter: drop-shadow(0 0 5px var(--flick-shiny)); }
-.pvp-bench-mon.is-shiny { border-color: var(--flick-shiny); }
+.pvp-team-chip.is-shiny img { filter: drop-shadow(0 0 5px var(--flick-shiny)); }
 
 /* Holding a stone, not yet transformed — the ◆ on a line-up chip. */
 .pvp-team-chip { position: relative; }
@@ -2944,55 +2627,6 @@
    own mark in the corner and shiny has nothing else to say it. */
 .pvp-team-chip.has-stone.is-shiny img { filter: drop-shadow(0 0 5px var(--flick-shiny)); }
 
-/* ── MEGA EVOLVE ──
-
-   Above the moves, because it is a decision about the turn rather than a fifth
-   thing to attack with. Full width so it cannot be mistaken for one of the four. */
-.pvp-mega-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    width: 100%;
-    margin-bottom: 7px;
-    padding: 7px 10px;
-    border: 3px solid var(--flick-mega);
-    background: transparent;
-    color: var(--flick-mega);
-    font-family: "Courier New", monospace;
-    font-weight: 800;
-    font-size: 0.7rem;
-    letter-spacing: 0.1em;
-    cursor: pointer;
-}
-.pvp-mega-btn .mega-stone-svg { width: 16px; height: 16px; flex-shrink: 0; }
-.pvp-mega-btn:hover:not(:disabled) { background: var(--flick-mega-glow); }
-.pvp-mega-btn:disabled { opacity: 0.45; cursor: default; }
-/* Armed: filled, so there is no doubt the next move spends it. */
-.pvp-mega-btn.armed {
-    background: var(--flick-mega);
-    color: var(--flick-on-type);
-    animation: mega-armed 1.1s ease-in-out infinite;
-}
-@keyframes mega-armed {
-    0%, 100% { box-shadow: 0 0 0 0 var(--flick-mega-glow); }
-    50%      { box-shadow: 0 0 0 5px transparent; }
-}
-
-/* The transformation itself: a flash on the sprite, played once. Deliberately
-   NOT the fullscreen mega overlay — that runs for seconds and would cover the
-   arena mid-turn while the other trainer sits polling and waiting. */
-/* Named for where it lives: `mega-burst` was already taken by the fullscreen
-   mega evolution scene, and a duplicate @keyframes name silently overrides the
-   earlier one everywhere it is used -- so this was quietly replacing that
-   scene's flash with a sprite animation. */
-.pvp-sprite.just-megaed { animation: pvp-mega-burst 1.2s ease-out 1; }
-@keyframes pvp-mega-burst {
-    0%   { filter: drop-shadow(0 0 0 var(--flick-mega)) brightness(3); transform: scale(1.18); }
-    35%  { filter: drop-shadow(0 0 14px var(--flick-mega)) brightness(1.6); transform: scale(0.94); }
-    70%  { filter: drop-shadow(0 0 8px var(--flick-mega-glow)) brightness(1.2); transform: scale(1.05); }
-    100% { filter: drop-shadow(0 3px 0 var(--flick-arena-shade)); transform: scale(1); }
-}
 /* Armed but unspent, on a nameplate: hollow where a transformed mega is solid. */
 .pvp-rarity.mega.armed { opacity: 0.75; }
 .pvp-prize-label { font-size: 0.7rem; font-weight: 800; color: var(--flick-text); text-align: center; }
@@ -3019,86 +2653,9 @@
     color: var(--flick-success);
 }
 
-/* ── Format tag on the battle screen ── */
-/* The battle screen anchors the speaker; nothing else in it is positioned. */
-.pvp-battle { position: relative; }
-
-/* Mute, in the corner of the battle screen.
-
-   It has to live here rather than on the music dock: the dock sits under the
-   modal overlay, so for as long as a battle is on screen this is the only
-   reachable control. Kept out of the arena itself — all four corners in there
-   are already a sprite or a nameplate. */
-.pvp-audio {
-    position: absolute;
-    top: 0; right: 0;
-    z-index: 5;
-    width: 22px; height: 22px;
-    display: flex; align-items: center; justify-content: center;
-    padding: 0;
-    font-size: 0.72rem; line-height: 1;
-    color: var(--flick-text-muted);
-    background: var(--flick-fill-subtle);
-    border: 1px solid var(--flick-border);
-    border-radius: 50%;
-    cursor: pointer;
-}
-.pvp-audio:hover { color: var(--flick-text); border-color: var(--flick-text-muted); }
-/* Muted: dimmed, and struck through so the state reads at a glance rather than
-   asking the player to remember which shade means which. */
-.pvp-audio.off { opacity: 0.55; }
-.pvp-audio.off::after {
-    content: '';
-    position: absolute;
-    left: 3px; right: 3px; top: 50%;
-    height: 1px;
-    background: currentColor;
-    transform: rotate(-38deg);
-}
-
-.pvp-mode-tag {
-    /* A 22px band rather than a bare line of text: the mute button is absolute,
-       and without room reserved for it here it would hang over the top of the
-       arena instead of sitting beside the format label. */
-    display: flex; align-items: center; justify-content: center;
-    min-height: 22px;
-    text-align: center; margin-bottom: 6px;
-    font-family: "Courier New", monospace; font-size: 0.62rem; font-weight: 800;
-    letter-spacing: 0.14em; color: var(--flick-text-muted);
-}
-
-/* ── Remaining-Pokémon markers on each nameplate ── */
-.pvp-balls { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: middle; }
-.pvp-ball {
-    width: 8px; height: 8px; display: inline-block;
-    border: 2px solid var(--flick-text);
-    background: var(--flick-hp-empty);
-}
-.pvp-ball.ready { background: var(--flick-hp-ok); }
-.pvp-ball.active { background: var(--flick-pvp); }
-.pvp-ball.out { background: var(--flick-hp-empty); opacity: 0.45; }
-
-/* ── Bench picker: voluntary switches and forced replacements ── */
-.pvp-bench { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
-.pvp-bench-mon {
-    display: flex; flex-direction: column; align-items: center; gap: 1px;
-    min-width: 86px; padding: 6px 8px;
-    border: 3px solid var(--flick-text);
-    background: var(--flick-card-bg); color: var(--flick-text);
-    box-shadow: 3px 3px 0 var(--flick-shadow-strong);
-    font-family: "Courier New", monospace; cursor: pointer;
-    transition: transform 0.1s, box-shadow 0.1s;
-}
-.pvp-bench-mon:hover:not(:disabled) { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--flick-shadow-strong); }
-.pvp-bench-mon:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
-.pvp-bench-mon img { width: 48px; height: 48px; image-rendering: pixelated; }
-.pvp-bench-name { font-size: 0.68rem; font-weight: 800; }
-.pvp-bench-hp { font-size: 0.58rem; color: var(--flick-text-muted); }
-
 @media (prefers-reduced-motion: reduce) {
     .pvp-8bit.blink { animation: none; }
-    .pvp-hp-fill { transition: none; }
-    .pvp-mode, .pvp-bench-mon { transition: none; }
+    .pvp-mode { transition: none; }
 }
 
 /* ────────────────────────── Trade ──────────────────────────
@@ -3396,7 +2953,6 @@
 }
 
 .trade-table { text-align: center; padding: 0.5rem 0.25rem; }
-
 
 /* ───────────────────────── Poké Mart ─────────────────────────
 
@@ -4036,7 +3592,6 @@
     /* Fewer, wider grid lines: at this size the full lattice is just noise. */
     .trade-grid { background-size: 64px 100%, 100% 34px; opacity: 0.4; }
 }
-
 
 .trade-slots {
     display: flex; align-items: center; justify-content: center;
@@ -5756,3 +5311,381 @@ body.pokemon-theme ::-webkit-scrollbar-thumb:hover {
     .flickemon-card.pokemon-theme-entering { animation: none; }
 }
 
+/* ────────────────────────── Move editor ──────────────────────────
+   The four a Pokémon battles with, and everything it can swap in. Each move
+   is tinted with its type through the existing .accent-<type> tokens. */
+.row-btn.moves-btn { width: auto; padding: 0 9px; font-size: 0.7rem; letter-spacing: 0.03em; }
+
+.moves { font-family: "Courier New", monospace; color: var(--flick-text); display: flex; flex-direction: column; gap: 0.6rem; }
+.moves .pvp-sub, .moves .friends-heading { margin: 0; }
+.moves-head { display: flex; align-items: center; gap: 12px; }
+.moves-sprite { width: 64px; height: 64px; image-rendering: pixelated; }
+.moves-name { margin: 0 0 4px; font-size: 1rem; font-weight: 800; }
+.moves-name span { color: var(--flick-text-muted); font-size: 0.8rem; }
+.moves-section-head { display: flex; align-items: baseline; justify-content: space-between; }
+.moves-mode { font-size: 0.7rem; font-weight: 800; color: var(--flick-text-muted); }
+
+.moves-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.moves-slot {
+    position: relative;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+    padding: 8px 10px;
+    border: 2px solid var(--accent, var(--flick-border));
+    border-left-width: 6px;
+    background: color-mix(in srgb, var(--accent, transparent) 10%, var(--flick-card-bg));
+    cursor: pointer;
+}
+.moves-slot.selected { outline: 3px solid var(--flick-primary); outline-offset: 1px; }
+.moves-slot.empty { border-style: dashed; border-color: var(--flick-border); color: var(--flick-text-muted); cursor: default; }
+.moves-slot .type-badge, .moves-row .type-badge { margin: 0; }
+.moves-slot-name { padding-right: 18px; font-size: 0.85rem; font-weight: 800; }
+.moves-slot-stats, .moves-row-stats { font-size: 0.66rem; color: var(--flick-text-muted); }
+.moves-slot-hint, .moves-row-hint { font-size: 0.68rem; }
+.moves-slot-remove {
+    position: absolute; top: 3px; right: 3px;
+    width: 22px; height: 22px;
+    border: none; background: transparent; color: var(--flick-text-muted);
+    font-size: 0.8rem; cursor: pointer;
+}
+.moves-slot-remove:hover { color: var(--flick-danger); }
+.moves-hint { min-height: 1em; margin: 0; font-size: 0.72rem; font-weight: 700; color: var(--flick-primary); }
+.moves .moves-reset { align-self: flex-start; }
+
+.moves-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.moves-row {
+    width: 100%; box-sizing: border-box;
+    display: grid; grid-template-columns: 76px 1fr auto; column-gap: 8px; row-gap: 1px;
+    align-items: center;
+    padding: 6px 8px;
+    border: 2px solid var(--flick-border);
+    border-left: 6px solid var(--accent, var(--flick-border));
+    background: var(--flick-card-bg); color: var(--flick-text);
+    font-family: inherit; text-align: left; cursor: pointer;
+}
+.moves-row .type-badge { grid-row: 1 / span 3; justify-self: start; }
+.moves-row-name { font-size: 0.8rem; font-weight: 800; }
+.moves-row-stats, .moves-row-hint { grid-column: 2; }
+.moves-row-action { grid-column: 3; grid-row: 1 / span 3; font-size: 0.68rem; font-weight: 800; color: var(--flick-primary); }
+.moves-row:hover:not(.locked) { border-color: var(--accent, var(--flick-primary)); }
+.moves-row.on { background: color-mix(in srgb, var(--accent, transparent) 14%, var(--flick-card-bg)); }
+.moves-row.on .moves-row-action { color: var(--flick-success); }
+.moves-row.locked { opacity: 0.55; cursor: default; }
+
+/* ────────────────────────── Battle scene ──────────────────────────
+   The screen PVP and CPU battles share (flickemon-battle-scene.js): a field
+   with two platforms, nameplates, a text box and a command menu. The field is
+   painted from the --flick-arena-* tokens, fixed like the evolution scene: a
+   battle lays down its own world, and a lecture site's palette has no business
+   repainting the ground a Pokémon stands on. The text box and menus below it
+   follow the theme like the rest of the extension. */
+.bs {
+    display: flex; flex-direction: column; gap: 8px;
+    font-family: "Courier New", monospace; color: var(--flick-text);
+    user-select: none;
+}
+.bs-stage {
+    position: relative; overflow: hidden;
+    /* A fixed share of the screen rather than an aspect ratio, so the text
+       box and all four moves fit under it on a laptop screen. */
+    height: clamp(190px, 40vh, 320px);
+    border: 3px solid var(--flick-arena-ink); border-radius: 6px;
+    box-shadow: 3px 3px 0 var(--flick-shadow-strong);
+    background: var(--flick-arena-sky-bot);
+}
+/* Vignette over the backdrop, under everything that moves. */
+.bs-ground::after {
+    content: '';
+    position: absolute; inset: -64% 0 0 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 78% 68% at 50% 50%, transparent 55%, var(--flick-arena-vignette) 100%);
+}
+.bs-sky {
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 39%;
+    background-image:
+        /* treeline lumps, bottoms parked on the horizon */
+        radial-gradient(ellipse 16% 34% at 10% 100%, var(--flick-arena-hill) 0 97%, transparent 100%),
+        radial-gradient(ellipse 22% 46% at 30% 100%, var(--flick-arena-hill) 0 97%, transparent 100%),
+        radial-gradient(ellipse 14% 28% at 48% 100%, var(--flick-arena-hill-far) 0 97%, transparent 100%),
+        radial-gradient(ellipse 26% 52% at 72% 100%, var(--flick-arena-hill) 0 97%, transparent 100%),
+        radial-gradient(ellipse 15% 30% at 92% 100%, var(--flick-arena-hill-far) 0 97%, transparent 100%),
+        /* cloud banks */
+        radial-gradient(ellipse 13% 20% at 18% 30%, var(--flick-arena-cloud) 0 72%, transparent 76%),
+        radial-gradient(ellipse 9% 15% at 27% 34%, var(--flick-arena-cloud) 0 72%, transparent 76%),
+        radial-gradient(ellipse 11% 17% at 66% 22%, var(--flick-arena-cloud) 0 72%, transparent 76%),
+        radial-gradient(ellipse 8% 13% at 74% 26%, var(--flick-arena-cloud) 0 72%, transparent 76%),
+        linear-gradient(180deg, var(--flick-arena-sky-top) 0%, var(--flick-arena-sky-bot) 100%);
+}
+.bs-ground {
+    position: absolute;
+    left: 0; right: 0; top: 39%; bottom: 0;
+    background-image:
+        /* scattered scrub, denser toward the viewer */
+        radial-gradient(ellipse 2.5% 6% at 8% 30%,  var(--flick-arena-scrub) 0 70%, transparent 74%),
+        radial-gradient(ellipse 2% 5% at 24% 52%,   var(--flick-arena-scrub) 0 70%, transparent 74%),
+        radial-gradient(ellipse 3% 7% at 58% 40%,   var(--flick-arena-scrub) 0 70%, transparent 74%),
+        radial-gradient(ellipse 2.5% 6% at 79% 66%, var(--flick-arena-scrub) 0 70%, transparent 74%),
+        radial-gradient(ellipse 2% 5% at 93% 34%,   var(--flick-arena-scrub) 0 70%, transparent 74%),
+        /* speckled grit */
+        repeating-radial-gradient(circle at 0 0,
+            var(--flick-arena-speck) 0 1px, transparent 1px 13px),
+        /* furrows, widening as they come forward */
+        repeating-linear-gradient(96deg,
+            var(--flick-arena-furrow) 0 1px, transparent 1px 22px),
+        /* light pooling in the near field */
+        radial-gradient(ellipse 90% 70% at 50% 100%,
+            var(--flick-arena-near) 0 55%, transparent 100%),
+        linear-gradient(180deg, var(--flick-arena-far) 0%, var(--flick-arena-near) 100%);
+}
+.bs-pad {
+    position: absolute; border-radius: 50%;
+    /* Lit from above: a pale top face falling to the rim, and a hard bottom
+       edge so it reads as a raised disc rather than a painted oval. */
+    background:
+        radial-gradient(ellipse 70% 60% at 50% 28%, var(--flick-arena-plate-top) 0 40%, transparent 72%),
+        var(--flick-arena-plate);
+    border-bottom: 3px solid var(--flick-arena-plate-edge);
+    box-shadow: inset 0 -3px 0 var(--flick-arena-plate-edge), 0 3px 6px var(--flick-arena-shade);
+}
+.bs-pad.foe { width: 40%; height: 15%; right: 5%; top: 41%; }
+.bs-pad.me { width: 50%; height: 17%; left: 0; bottom: 3%; }
+
+.bs-mon { position: absolute; display: flex; align-items: flex-end; justify-content: center; }
+.bs-mon.foe { right: 9%; top: 8%; width: 32%; height: 46%; }
+.bs-mon.me { left: 4%; bottom: -3%; width: 44%; height: 60%; }
+.bs-sprite {
+    width: 100%; height: 100%; object-fit: contain; object-position: bottom;
+    image-rendering: pixelated;
+    filter: drop-shadow(0 3px 0 var(--flick-arena-drop));
+}
+.bs-mon.gone { opacity: 0; }
+.bs-mon.is-shiny .bs-sprite { filter: drop-shadow(0 0 6px var(--flick-gold)); }
+.bs-mon.is-mega .bs-sprite { filter: drop-shadow(0 0 8px var(--flick-mega)); }
+.bs-mon[data-tint="burn"]     { --bs-tint: sepia(1) saturate(5) hue-rotate(-25deg) brightness(1.1); }
+.bs-mon[data-tint="paralyze"] { --bs-tint: sepia(1) saturate(6) hue-rotate(10deg) brightness(1.3); }
+.bs-mon[data-tint="poison"],
+.bs-mon[data-tint="toxic"]    { --bs-tint: sepia(1) saturate(4) hue-rotate(230deg); }
+.bs-mon[data-tint="sleep"]    { --bs-tint: grayscale(0.7) brightness(0.75); }
+.bs-mon[data-tint="freeze"]   { --bs-tint: sepia(1) saturate(3) hue-rotate(160deg) brightness(1.2); }
+.bs-mon[data-tint="confuse"]  { --bs-tint: hue-rotate(120deg) saturate(2); }
+
+.bs-info { position: absolute; width: 47%; max-width: 260px; }
+.bs-info.foe { left: 3%; top: 5%; }
+.bs-info.me  { right: 3%; bottom: 7%; }
+.bs-plate {
+    padding: 4px 8px 5px;
+    border: 2px solid var(--flick-arena-ink); border-radius: 10px 3px 10px 3px;
+    background: var(--flick-arena-paper); color: var(--flick-arena-ink);
+    box-shadow: 3px 3px 0 var(--flick-arena-shade);
+}
+.bs-plate-top { display: flex; align-items: baseline; gap: 6px; }
+.bs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; font-weight: 800; }
+.bs-level { font-size: 0.7rem; font-weight: 800; }
+.bs-hp-row { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+.bs-hp-tag {
+    padding: 0 3px; border-radius: 3px;
+    background: var(--flick-text); color: var(--flick-card-bg);
+    font-size: 0.55rem; font-weight: 800;
+}
+.bs-hp {
+    flex: 1; height: 7px; overflow: hidden;
+    border: 1.5px solid var(--flick-text); border-radius: 4px;
+    background: var(--flick-border);
+}
+.bs-hp-fill { width: 100%; height: 100%; background: var(--flick-success); }
+.bs-hp-fill.warn { background: var(--flick-gold); }
+.bs-hp-fill.low { background: var(--flick-danger); }
+.bs-plate-foot { display: flex; align-items: center; justify-content: space-between; min-height: 0.85rem; }
+.bs-hp-num { font-size: 0.68rem; font-weight: 800; }
+.bs-balls { display: flex; gap: 3px; margin-left: auto; }
+.bs-ball { width: 8px; height: 8px; border: 1.5px solid var(--flick-text); border-radius: 50%; background: var(--flick-danger); }
+.bs-ball.active { box-shadow: 0 0 0 2px var(--flick-gold); }
+.bs-ball.out { background: var(--flick-border); opacity: 0.6; }
+.bs-status {
+    padding: 1px 4px; border-radius: 3px;
+    background: var(--flick-text-muted); color: var(--flick-on-type);
+    font-size: 0.58rem; font-weight: 800;
+}
+.bs-status.burn { background: var(--type-fire); }
+.bs-status.paralyze { background: var(--type-electric); color: var(--flick-on-type-dark); }
+.bs-status.poison, .bs-status.toxic { background: var(--type-poison); }
+.bs-status.sleep { background: var(--type-normal); }
+.bs-status.freeze { background: var(--type-ice); color: var(--flick-on-type-dark); }
+.bs-boosts { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 2px; }
+.bs-boost {
+    padding: 0 4px; border: 1px solid currentColor; border-radius: 3px;
+    background: var(--flick-card-bg);
+    font-size: 0.55rem; font-weight: 800;
+}
+.bs-boost.up { color: var(--flick-success); }
+.bs-boost.down { color: var(--flick-danger); }
+.bs-boost.confused { color: var(--type-psychic); }
+
+.bs-fx, .bs-flash { position: absolute; inset: 0; pointer-events: none; }
+.bs-flash { opacity: 0; background: white; }
+.bs-flash.black { background: black; }
+.bs-p { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; opacity: 0; }
+.bs-p.orb {
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--c) 30%, white), var(--c));
+    box-shadow: 0 0 10px var(--c);
+}
+.bs-p.bubble { border: 2px solid var(--c); border-radius: 50%; background: color-mix(in srgb, var(--c) 25%, transparent); }
+.bs-p.leaf { width: 16px; height: 9px; border-radius: 0 100% 0 100%; background: var(--c); }
+.bs-p.shard { width: 9px; height: 18px; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); background: color-mix(in srgb, var(--c) 50%, white); }
+.bs-p.star {
+    width: 22px; height: 22px; margin: -11px 0 0 -11px;
+    clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+    background: color-mix(in srgb, var(--c) 40%, white);
+}
+.bs-p.ring { width: 30px; height: 30px; margin: -15px 0 0 -15px; border: 3px solid var(--c); border-radius: 50%; }
+.bs-p.rock { width: 14px; height: 12px; clip-path: polygon(20% 0, 80% 10%, 100% 60%, 70% 100%, 10% 90%, 0 40%); background: var(--c); }
+.bs-p.bolt {
+    width: 18px; height: 34px; margin: -17px 0 0 -9px;
+    clip-path: polygon(55% 0, 15% 55%, 45% 55%, 30% 100%, 85% 40%, 55% 40%, 75% 0);
+    background: color-mix(in srgb, var(--c) 60%, white);
+    filter: drop-shadow(0 0 6px var(--c));
+}
+.bs-p.slash {
+    width: 46px; height: 5px; margin: -2px 0 0 -23px;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--c) 30%, white), transparent);
+}
+.bs-burst {
+    position: absolute; left: 50%; bottom: 15%;
+    width: 80%; aspect-ratio: 1; margin-left: -40%;
+    border-radius: 50%; pointer-events: none; opacity: 0;
+    background: radial-gradient(circle, white 0 30%, color-mix(in srgb, var(--flick-gold) 60%, transparent) 31% 55%, transparent 56%);
+}
+.bs-arrows {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.4rem; font-weight: 800; letter-spacing: 0.3em;
+}
+.bs-arrows.up { color: var(--flick-primary); }
+.bs-arrows.up::before { content: '▲▲▲'; }
+.bs-arrows.down { color: var(--flick-danger); }
+.bs-arrows.down::before { content: '▼▼▼'; }
+
+.bs-tag {
+    position: absolute; top: 5px; right: 38px;
+    padding: 1px 6px; border-radius: 4px;
+    background: var(--flick-card-bg); border: 2px solid var(--flick-text);
+    font-size: 0.62rem; font-weight: 800;
+}
+.bs-sound {
+    position: absolute; top: 4px; right: 4px;
+    width: 28px; height: 24px;
+    border: 2px solid var(--flick-text); border-radius: 4px;
+    background: var(--flick-card-bg); color: var(--flick-text);
+    font-weight: 800; cursor: pointer;
+}
+.bs-sound.off { text-decoration: line-through; opacity: 0.6; }
+
+.bs-text {
+    position: relative; min-height: 2.9em;
+    padding: 8px 28px 8px 12px;
+    border: 3px solid var(--flick-text); border-radius: 8px;
+    background: var(--flick-card-bg);
+    box-shadow: inset 0 0 0 2px var(--flick-card-bg), inset 0 0 0 4px var(--flick-border);
+    font-size: 0.86rem; font-weight: 700; line-height: 1.45;
+    cursor: pointer;
+}
+.bs-line { margin: 0; }
+.bs-more { position: absolute; right: 10px; bottom: 6px; font-size: 0.7rem; opacity: 0; }
+.bs-text.waiting .bs-more { opacity: 1; animation: bs-bob 0.8s steps(2) infinite; }
+@keyframes bs-bob { 50% { transform: translateY(2px); } }
+
+.bs-panel { min-height: 96px; }
+.bs-main { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bs-cmd {
+    padding: 12px 6px;
+    border: 3px solid var(--flick-text); border-radius: 6px;
+    background: var(--flick-card-bg); color: var(--flick-text);
+    font-family: inherit; font-size: 0.84rem; font-weight: 800; letter-spacing: 0.06em;
+    box-shadow: 3px 3px 0 var(--flick-shadow-strong);
+    cursor: pointer;
+}
+.bs-cmd:hover:not(:disabled) { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--flick-shadow-strong); }
+.bs-cmd:disabled { opacity: 0.45; cursor: default; }
+.bs-cmd.fight { background: var(--flick-danger); color: var(--flick-on-primary); }
+.bs-cmd.party { background: var(--flick-success); color: var(--flick-on-primary); }
+.bs-cmd.run { background: var(--flick-primary); color: var(--flick-on-primary); }
+.bs-cmd.back { width: 100%; margin-top: 8px; padding: 6px; font-size: 0.75rem; }
+
+.bs-moves { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bs-move {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 7px 9px;
+    border: 3px solid var(--accent, var(--flick-text)); border-radius: 6px;
+    background: color-mix(in srgb, var(--accent, transparent) 14%, var(--flick-card-bg));
+    color: var(--flick-text);
+    font-family: inherit; text-align: left;
+    box-shadow: 3px 3px 0 var(--flick-shadow-strong);
+    cursor: pointer;
+}
+.bs-move:hover:not(:disabled) { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--flick-shadow-strong); }
+.bs-move:disabled { opacity: 0.45; box-shadow: none; cursor: default; }
+.bs-move.struggle { grid-column: 1 / -1; }
+.bs-move-name { font-size: 0.82rem; font-weight: 800; }
+.bs-move-meta { display: flex; align-items: center; gap: 6px; font-size: 0.66rem; font-weight: 700; }
+.bs-move-meta .type-badge { margin: 0; padding: 0 0.4rem; font-size: 0.58rem; }
+.bs-move-hint { font-size: 0.62rem; color: var(--flick-text-muted); }
+.bs-mega {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; margin-bottom: 8px; padding: 6px;
+    border: 3px solid var(--flick-mega); border-radius: 6px;
+    background: color-mix(in srgb, var(--flick-mega) 12%, var(--flick-card-bg)); color: var(--flick-mega);
+    font-family: inherit; font-weight: 800; letter-spacing: 0.06em; cursor: pointer;
+}
+.bs-mega svg { width: 18px; height: 18px; }
+.bs-mega.armed { background: var(--flick-mega); color: var(--flick-on-primary); }
+
+.bs-bench { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.bs-bench-mon {
+    display: grid; grid-template-columns: 40px 1fr; grid-template-rows: auto auto auto; column-gap: 6px;
+    align-items: center;
+    padding: 4px 6px;
+    border: 2px solid var(--flick-text); border-radius: 6px;
+    background: var(--flick-card-bg); color: var(--flick-text);
+    font-family: inherit; text-align: left; cursor: pointer;
+}
+.bs-bench-mon img { grid-row: 1 / span 3; width: 40px; height: 40px; image-rendering: pixelated; }
+.bs-bench-name { font-size: 0.72rem; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-bench-hp { height: 5px; overflow: hidden; border-radius: 3px; background: var(--flick-border); }
+.bs-bench-hp span { display: block; height: 100%; background: var(--flick-success); }
+.bs-bench-hp span.warn { background: var(--flick-gold); }
+.bs-bench-hp span.low { background: var(--flick-danger); }
+.bs-bench-num { font-size: 0.6rem; color: var(--flick-text-muted); }
+
+.bs-result { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.bs-result .pvp-8bit { margin: 0; }
+.bs-result.win .pvp-8bit { color: var(--flick-gold); }
+.bs-result.lose .pvp-8bit { color: var(--flick-danger); }
+.bs-result-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+    .bs-text.waiting .bs-more { animation: none; }
+}
+
+/* Battles need the room: the field, the text box and four moves. */
+.pvp-overlay .flickemon-modal-container { max-width: 560px; height: 94vh; max-height: 860px; }
+
+/* Line-up chips are buttons now: each opens that Pokémon's move editor. */
+button.pvp-team-chip {
+    padding: 3px 4px;
+    border: 2px solid transparent; border-radius: 6px;
+    background: transparent; font-family: inherit; cursor: pointer;
+}
+button.pvp-team-chip:hover { border-color: var(--flick-primary); }
+
+/* The CPU battle sits above PVP in the lobby: no code to share, one press. */
+.pvp-cpu { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 1rem 0 0.5rem; }
+.pvp-cpu .pvp-sub { max-width: 34em; text-align: center; }
+.pvp-btn:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; }
+.bs-marks { display: inline-flex; gap: 2px; font-size: 0.66rem; font-weight: 800; }
+.bs-mark.legendary, .bs-mark.shiny { color: var(--flick-gold); }
+.bs-mark.custom { color: var(--flick-primary); }
+.bs-mark.mega { color: var(--flick-mega); }
+.bs-bench-mon.is-shiny { border-color: var(--flick-gold); }
+.bs-bench-mon.is-mega { border-color: var(--flick-mega); }

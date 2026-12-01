@@ -206,6 +206,88 @@ MOVES.push(...TACTICAL_MOVES);
 const MOVES_BY_ID = MOVES.reduce((m, mv) => { m[mv.id] = mv; return m; }, {});
 const getMove = id => MOVES_BY_ID[id] || null;
 
+// Sleep takes whole turns away from the other player, which is too swingy
+// for the early game where a battle is only a few turns long anyway.
+const SLEEP_LEVEL = 25;
+
+/**
+ * The level a move becomes usable at.
+ *
+ * Higher-powered moves unlock with level, so a level 5 Pokémon cannot open
+ * with Hyper Beam: a move's power may be at most 2.2x the level, and anything
+ * up to 40 is open from the start.
+ */
+function moveUnlockLevel(move) {
+    const byPower = (move.power || 0) <= 40 ? 1 : Math.ceil((move.power || 0) / 2.2);
+    return Math.max(byPower, move.effect === 'sleep' ? SLEEP_LEVEL : 1);
+}
+
+/**
+ * Every move a species can be taught: its own types' moves first, then the
+ * Normal ones, each once. `locked` lists the ones it will reach by levelling,
+ * with the level, so a trainer can see what is coming.
+ */
+function learnableMoves(species, level = 50) {
+    if (!species) return { learnable: [], locked: [] };
+    const learnable = [], locked = [], seen = new Set();
+    for (const type of [...species.types, 'normal']) {
+        for (const m of MOVES) {
+            if (m.type !== type || seen.has(m.id)) continue;
+            seen.add(m.id);
+            const move = getMove(m.id);
+            const at = moveUnlockLevel(move);
+            if (at <= level) learnable.push(move);
+            else locked.push({ ...move, unlocksAt: at });
+        }
+    }
+    locked.sort((a, b) => a.unlocksAt - b.unlocksAt || a.id.localeCompare(b.id));
+    return { learnable, locked };
+}
+
+/**
+ * The moves a Pokémon fights with.
+ *
+ * The ones its trainer picked, kept in their order, where it can still use
+ * them: an evolution that changes a type can take a move away. With nothing
+ * usable picked, the recommended four from getMovesetFor.
+ */
+function movesetFor(species, level, chosenIds) {
+    const { learnable } = learnableMoves(species, level);
+    const picked = [...new Set(Array.isArray(chosenIds) ? chosenIds : [])]
+        .map(id => learnable.find(m => m.id === id))
+        .filter(Boolean)
+        .slice(0, MOVESET_SIZE);
+    if (!picked.length) return getMovesetFor(species, level);
+    return picked.map(m => ({ ...m, ppLeft: m.pp }));
+}
+
+const MOVESET_SIZE = 4;
+
+/**
+ * What a move does, in a few words, since half of them deal no damage and
+ * "GRASS · 15/15" says nothing about Sleep Powder.
+ */
+function describeMove(m) {
+    const bits = [];
+    if (m.power) bits.push(`${m.power} power`);
+    if (m.priority) bits.push('goes first');
+    if (m.stages) {
+        const who = m.stagesTarget === 'self' ? 'your' : 'foe';
+        bits.push(Object.entries(m.stages)
+            .map(([k, v]) => `${who} ${({ attack: 'ATK', defense: 'DEF', speed: 'SPD' })[k] || k} ${v > 0 ? '+' : ''}${v}`)
+            .join(' '));
+    }
+    if (m.heal) bits.push(`heal ${Math.round(m.heal * 100)}%`);
+    if (m.drain) bits.push('drains HP');
+    if (m.recoilUser) bits.push('recoil');
+    if (m.effect) {
+        const label = m.effect === 'flinch' ? 'flinch' : m.effect === 'confuse' ? 'confuse'
+            : STATUS_LABEL[m.effect] || m.effect;
+        bits.push(m.chance >= 1 ? label : `${label} ${Math.round((m.chance || 0) * 100)}%`);
+    }
+    return bits.join(' · ');
+}
+
 /**
  * The four moves a species knows.
  *
@@ -229,13 +311,7 @@ const TACTICAL_IDS = new Set(TACTICAL_MOVES.map(m => m.id));
 function getMovesetFor(species, level = 50) {
     if (!species) return [];
 
-    // Higher-powered moves unlock with level, so a level 5 Pokémon can't open
-    // with Hyper Beam.
     const powerAllowed = m => (m.power || 0) <= Math.max(40, level * 2.2);
-
-    // Sleep takes whole turns away from the other player, which is too swingy
-    // for the early game where a battle is only a few turns long anyway.
-    const SLEEP_LEVEL = 25;
     const tacticalAllowed = m => m.effect !== 'sleep' || level >= SLEEP_LEVEL;
 
     const byPowerThenId = (a, b) => (b.power - a.power) || a.id.localeCompare(b.id);
@@ -364,7 +440,10 @@ function toCombatant(pokemon, species, config) {
         confusedTurns: 0,
         sleepTurns: 0,
         toxicTurns: 0,
-        moves: getMovesetFor(species, pokemon.level),
+        // The trainer's own four where they picked them (see movesetFor).
+        // The opponent never rebuilds this: the whole combatant travels in the
+        // battle document, so a custom set needs nothing new on the wire.
+        moves: movesetFor(species, pokemon.level, pokemon.moves),
     };
 }
 
@@ -549,15 +628,58 @@ function effectivenessText(eff) {
 // ─────────────────────────── Turn resolution ───────────────────────────
 
 /**
+ * What the battle screen needs to draw one Pokémon at one moment of a turn.
+ * Plain values only, copied out, so later steps of the turn cannot reach back
+ * and change a frame that was already recorded.
+ */
+function snapshot(c, team) {
+    if (!c) return null;
+    return {
+        name: c.name, spriteId: c.spriteId ?? c.speciesId, shiny: c.shiny === true,
+        level: c.level, hp: c.hp, maxHp: c.maxHp, status: c.status || null,
+        stages: { ...(c.stages || {}) }, confused: c.confusedTurns > 0,
+        megaOn: c.megaOn === true, megaKey: c.megaKey || null,
+        legendary: c.legendary === true, custom: c.custom === true,
+        index: Array.isArray(team) ? team.indexOf(c) : 0,
+    };
+}
+
+/**
+ * Who a move is aimed at, for drawing it: 'foe' for anything that hits or
+ * afflicts the other side, 'self' for a boost or a heal.
+ */
+function moveTarget(move) {
+    if (move.power > 0) return 'foe';
+    if (move.heal || move.stagesTarget === 'self') return 'self';
+    return 'foe';
+}
+
+/**
  * Resolves one full turn: both sides act, then end-of-turn status ticks.
  *
  * `state` is { p1, p2 } of combatants and is mutated in place (callers pass a
  * clone). Actions are { type: 'move', moveId } or { type: 'switch', index }.
  * Returns a log of lines to display.
+ *
+ * `events`, when given, is filled with the same turn as a sequence the battle
+ * screen can animate: every log line, plus silent cues (a hit landing, a stat
+ * moving) that have no line of their own, each carrying a snapshot of both
+ * Pokémon on the field right after it. Snapshots read state and never call
+ * rng(), so asking for events cannot change a single roll: a client that wants
+ * them and one that does not still resolve the same battle.
  */
-function resolveTurn(state, actionP1, actionP2, seed) {
+function resolveTurn(state, actionP1, actionP2, seed, events = null) {
     const rng = makeRng(seed);
     const log = [];
+    const cue = (kind, side, extra = {}, text = '') => {
+        if (!events) return;
+        events.push({ kind, side, text, ...extra,
+                      p1: snapshot(state.p1, state.p1Team), p2: snapshot(state.p2, state.p2Team) });
+    };
+    const say = (text, kind = 'text', side = null, extra = {}) => {
+        log.push(text);
+        cue(kind, side, extra, text);
+    };
 
     state.p1.flinched = false;
     state.p2.flinched = false;
@@ -568,9 +690,9 @@ function resolveTurn(state, actionP1, actionP2, seed) {
         const team = state[side + 'Team'];
         const next = team && team[action.index];
         if (!next || next.hp <= 0) return;
-        log.push(`${state[side].name} was withdrawn!`);
+        say(`${state[side].name} was withdrawn!`, 'withdraw', side);
         state[side] = next;
-        log.push(`Go, ${next.name}!`);
+        say(`Go, ${next.name}!`, 'sendout', side);
     };
     doSwitch('p1', actionP1);
     doSwitch('p2', actionP2);
@@ -601,20 +723,21 @@ function resolveTurn(state, actionP1, actionP2, seed) {
         c.megaForm = c.megaKey;
         c.name = c.megaName || c.name;
         if (c.megaSprite) c.spriteId = c.megaSprite;
-        log.push(`${was} Mega Evolved into ${c.name}!`);
+        say(`${was} Mega Evolved into ${c.name}!`, 'mega', side);
     }
 
     const order = decideOrder(state.p1, state.p2, actionP1, actionP2, rng);
 
     for (const side of order) {
         const me = state[side];
-        const foe = state[side === 'p1' ? 'p2' : 'p1'];
+        const foeSide = side === 'p1' ? 'p2' : 'p1';
+        const foe = state[foeSide];
         const action = side === 'p1' ? actionP1 : actionP2;
 
         if (me.hp <= 0 || foe.hp <= 0) continue;
         if (!action || action.type !== 'move') continue;
 
-        if (me.flinched) { log.push(`${me.name} flinched!`); continue; }
+        if (me.flinched) { say(`${me.name} flinched!`, 'flinch', side); continue; }
 
         // Sleep and freeze cost whole turns, which is what makes them worth a
         // move slot. Both roll to end each turn BEFORE acting, so a one-turn
@@ -623,23 +746,23 @@ function resolveTurn(state, actionP1, actionP2, seed) {
             me.sleepTurns = Math.max(0, (me.sleepTurns || 1) - 1);
             if (me.sleepTurns <= 0) {
                 me.status = null;
-                log.push(`${me.name} woke up!`);
+                say(`${me.name} woke up!`, 'cure', side);
             } else {
-                log.push(`${me.name} is fast asleep.`);
+                say(`${me.name} is fast asleep.`, 'immobile', side, { status: 'sleep' });
                 continue;
             }
         }
         if (me.status === 'freeze') {
             if (rng() < 0.20) {
                 me.status = null;
-                log.push(`${me.name} thawed out!`);
+                say(`${me.name} thawed out!`, 'cure', side);
             } else {
-                log.push(`${me.name} is frozen solid!`);
+                say(`${me.name} is frozen solid!`, 'immobile', side, { status: 'freeze' });
                 continue;
             }
         }
         if (me.status === 'paralyze' && rng() < 0.25) {
-            log.push(`${me.name} is paralysed! It can't move!`);
+            say(`${me.name} is paralysed! It can't move!`, 'immobile', side, { status: 'paralyze' });
             continue;
         }
 
@@ -648,74 +771,79 @@ function resolveTurn(state, actionP1, actionP2, seed) {
         if (me.confusedTurns > 0) {
             me.confusedTurns -= 1;
             if (me.confusedTurns === 0) {
-                log.push(`${me.name} snapped out of its confusion!`);
+                say(`${me.name} snapped out of its confusion!`, 'cure', side);
             } else if (rng() < 1 / 3) {
                 const hurt = Math.max(1, Math.floor(
                     computeDamage(me, me, { power: 40, type: 'typeless' }, rng).damage));
                 me.hp = Math.max(0, me.hp - hurt);
-                log.push(`${me.name} is confused! It hurt itself in its confusion!`);
-                if (me.hp <= 0) log.push(`${me.name} fainted!`);
+                say(`${me.name} is confused! It hurt itself in its confusion!`, 'hit', side, { eff: 1 });
+                if (me.hp <= 0) say(`${me.name} fainted!`, 'faint', side);
                 continue;
             } else {
-                log.push(`${me.name} is confused...`);
+                say(`${me.name} is confused...`, 'immobile', side, { status: 'confuse' });
             }
         }
 
         const { move, struggled, reason, name } = resolveMove(me, action.moveId);
         if (!move) {
-            if (reason === 'nopp') log.push(`${me.name} has no PP left for ${name}!`);
+            if (reason === 'nopp') say(`${me.name} has no PP left for ${name}!`);
             continue;
         }
-        if (struggled) log.push(`${me.name} has no moves left!`);
+        if (struggled) say(`${me.name} has no moves left!`);
         else move.ppLeft -= 1;
 
-        log.push(`${me.name} used ${move.name}!`);
+        say(`${me.name} used ${move.name}!`, 'move', side, {
+            moveId: move.id, moveType: move.type, power: move.power || 0,
+            target: moveTarget(move),
+        });
 
-        if (rng() * 100 > move.accuracy) { log.push(`${me.name}'s attack missed!`); continue; }
+        if (rng() * 100 > move.accuracy) { say(`${me.name}'s attack missed!`, 'miss', side); continue; }
 
         const { damage, effectiveness, crit } = computeDamage(me, foe, move, rng);
 
         if (damage > 0) {
             foe.hp = Math.max(0, foe.hp - damage);
-            if (crit) log.push('A critical hit!');
+            cue('hit', foeSide, { eff: effectiveness, crit, damage });
+            if (crit) say('A critical hit!', 'crit', foeSide);
             const et = effectivenessText(effectiveness);
-            if (et) log.push(et);
+            if (et) say(et, 'effect', foeSide, { eff: effectiveness });
             if (move.drain) {
                 const healed = Math.max(1, Math.floor(damage * move.drain));
                 me.hp = Math.min(me.maxHp, me.hp + healed);
-                log.push(`${me.name} drained ${healed} HP!`);
+                say(`${me.name} drained ${healed} HP!`, 'heal', side);
             }
             if (move.recoilUser) {
                 const recoil = Math.max(1, Math.floor(damage * move.recoilUser));
                 me.hp = Math.max(0, me.hp - recoil);
-                log.push(`${me.name} is hit with recoil!`);
+                say(`${me.name} is hit with recoil!`, 'hit', side, { eff: 1, recoil: true });
             }
         } else if (effectiveness === 0) {
-            log.push(effectivenessText(0));
+            say(effectivenessText(0), 'effect', foeSide, { eff: 0 });
             continue;
         }
 
         if (move.selfDefenseDrop) {
             const said = applyStage(me, 'defense', -1);
-            if (said) log.push(`${me.name}'s ${said}!`);
+            if (said) say(`${me.name}'s ${said}!`, 'stage', side, { stat: 'defense', delta: -1 });
         }
 
         // Stat changes. `self` moves buff the user, the rest debuff the target,
         // and a move can carry both damage and a change.
         if (move.stages && rng() < (move.stageChance ?? 1)) {
-            const target = move.stagesTarget === 'self' ? me : foe;
+            const targetSide = move.stagesTarget === 'self' ? side : foeSide;
+            const target = state[targetSide];
             for (const [stat, delta] of Object.entries(move.stages)) {
                 const said = applyStage(target, stat, delta);
-                if (said) log.push(`${target.name}'s ${said}!`);
-                else log.push(`${target.name}'s ${STAT_LABEL[stat]} won't go ${delta > 0 ? 'higher' : 'lower'}!`);
+                if (said) say(`${target.name}'s ${said}!`, 'stage', targetSide, { stat, delta });
+                else say(`${target.name}'s ${STAT_LABEL[stat]} won't go ${delta > 0 ? 'higher' : 'lower'}!`);
             }
         }
 
         if (move.heal) {
             const before = me.hp;
             me.hp = Math.min(me.maxHp, me.hp + Math.floor(me.maxHp * move.heal));
-            if (me.hp > before) log.push(`${me.name} regained health!`);
-            else log.push(`${me.name}'s HP is already full!`);
+            if (me.hp > before) say(`${me.name} regained health!`, 'heal', side);
+            else say(`${me.name}'s HP is already full!`);
         }
 
         // Status / flinch / confusion
@@ -725,17 +853,17 @@ function resolveTurn(state, actionP1, actionP2, seed) {
             } else if (move.effect === 'confuse') {
                 if (!foe.confusedTurns) {
                     foe.confusedTurns = 2 + Math.floor(rng() * 3);   // 2-4 turns
-                    log.push(`${foe.name} became confused!`);
+                    say(`${foe.name} became confused!`, 'status', foeSide, { status: 'confuse' });
                 }
             } else if (!foe.status && !isImmuneToStatus(foe, move.effect)) {
                 foe.status = move.effect;
                 if (move.effect === 'sleep') foe.sleepTurns = 1 + Math.floor(rng() * 3);
                 if (move.effect === 'toxic') foe.toxicTurns = 0;
-                log.push(`${foe.name} was ${statusVerb(move.effect)}!`);
+                say(`${foe.name} was ${statusVerb(move.effect)}!`, 'status', foeSide, { status: move.effect });
             }
         }
 
-        if (foe.hp <= 0) log.push(`${foe.name} fainted!`);
+        if (foe.hp <= 0) say(`${foe.name} fainted!`, 'faint', foeSide);
     }
 
     // End of turn: residual damage.
@@ -746,16 +874,17 @@ function resolveTurn(state, actionP1, actionP2, seed) {
         if (c.status === 'burn' || c.status === 'poison') {
             const tick = Math.max(1, Math.floor(c.maxHp / 16));
             c.hp = Math.max(0, c.hp - tick);
-            log.push(`${c.name} is hurt by ${c.status === 'burn' ? 'its burn' : 'poison'}!`);
+            say(`${c.name} is hurt by ${c.status === 'burn' ? 'its burn' : 'poison'}!`,
+                'residual', side, { status: c.status });
         } else if (c.status === 'toxic') {
             // Escalating, as in the games: harmless at first, then a clock the
             // other player is racing. That is the whole appeal of Toxic.
             c.toxicTurns = (c.toxicTurns || 0) + 1;
             const tick = Math.max(1, Math.floor((c.maxHp / 16) * c.toxicTurns));
             c.hp = Math.max(0, c.hp - tick);
-            log.push(`${c.name} is hurt by poison!`);
+            say(`${c.name} is hurt by poison!`, 'residual', side, { status: 'toxic' });
         }
-        if (c.hp <= 0) log.push(`${c.name} fainted!`);
+        if (c.hp <= 0) say(`${c.name} fainted!`, 'faint', side);
     }
 
     return log;
@@ -793,5 +922,6 @@ window.FlickemonBattle = {
     TYPE_CHART, MOVES, DAMAGE_SCALE, MEGA_BOOST, megaBoost, getMove, getMovesetFor,
     typeEffectiveness, computeDamage, resolveTurn, decideOrder,
     toCombatant, makeRng, effectiveSpeed, effectiveDefense, effectiveAttack,
-    STATUS_LABEL, isImmuneToStatus,
+    STATUS_LABEL, isImmuneToStatus, snapshot, moveTarget,
+    learnableMoves, movesetFor, moveUnlockLevel, MOVESET_SIZE, describeMove,
 };

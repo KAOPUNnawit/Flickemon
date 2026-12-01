@@ -292,8 +292,11 @@ console.log('\n=== the PVP battle theme ===');
         return m;
     };
 
+    // The shipped playlist leaves the theme empty (battles have built-in
+    // music), so the theme a student would paste in is set here.
+    global.window.FlickemonBattleMusic = { name: 'My battle song', url: 'https://www.youtube.com/watch?v=jjM5mUXc3Lk' };
     const m = build();
-    check('the battle theme is read from the playlist file',
+    check('a battle theme set in the playlist file is read',
         m.battleTrack && m.battleTrack.videoId, JSON.stringify(m.battleTrack));
     check('and it loops, because a battle runs as long as it runs',
         m.battleTrack.loop === true);
@@ -414,33 +417,36 @@ console.log('\n=== the PVP battle theme ===');
     }
 }
 
-console.log('\n=== PVP asks for it, and hands it back ===');
+console.log('\n=== battles ask for it, and hand it back ===');
 {
     const pvp = code('content/flickemon-pvp.js');
+    const pve = code('content/flickemon-pve.js');
+    const scene = code('content/flickemon-battle-scene.js');
 
-    check('the battle screen starts the theme', /startBattleMusic\(\)/.test(pvp)
-        && /playBattleTheme/.test(pvp));
+    check('the battle screen starts the theme', /startMusic\(\) \{[\s\S]{0,400}?playBattleTheme\(\)/.test(scene)
+        && /this\.scene\.startMusic\(\)/.test(pvp) && /this\.scene\.startMusic\(\)/.test(pve));
 
     // The three ways out of a battle. Missing any one leaves a theme looping
     // over a lecture the student has gone back to.
-    check('the result screen ends it', /if \(over\) this\.stopBattleMusic\(\)/.test(pvp));
-    check('closing the modal ends it',
-        /async leave\(\) \{\s*this\.stopBattleMusic\(\);/.test(pvp));
-    check('an opponent walking out ends it',
-        /onOpponentLeft\(\) \{\s*this\.stopBattleMusic\(\);/.test(pvp));
+    check('the result screen ends it', /result\(\{[^)]*\}\) \{\s*this\.stopMusic\(\);/.test(scene));
+    check('closing the screen ends it', /destroy\(\) \{\s*this\.stopMusic\(\);/.test(scene)
+        && /async leave\(\) \{\s*this\.endBattle\(\);/.test(pvp)
+        && /endBattle\(\) \{[\s\S]{0,200}?this\.scene\.destroy\(\)/.test(pvp));
+    check('an opponent walking out ends it', /onOpponentLeft\(\) \{[\s\S]{0,80}?this\.endBattle\(\);/.test(pvp));
+    check('a theme that took over is handed back', /endBattleTheme\(\)/.test(scene));
 
     // The lobby is where six digits get read out loud.
     check('the lobby stays quiet',
-        !/renderLobby\(\)[\s\S]{0,400}?BattleMusic/.test(pvp));
+        !/renderLobby\(\)[\s\S]{0,400}?(BattleMusic|startMusic)/.test(pvp));
 
     // One player, so the lecture rule still reaches it.
     check('it reuses the page player rather than making a second one',
-        /this\.ui\.getMusic\(\)/.test(pvp) && !/new (window\.)?FlickemonMusic/.test(pvp));
+        /this\.ui\.getMusic\(\)/.test(scene) && !/new (window\.)?FlickemonMusic/.test(scene + pvp + pve));
 
-    check('and there is a mute inside the battle screen',
-        /pvp-audio/.test(pvp) && /music\.toggle\(\)/.test(pvp));
+    check('and there is a sound switch inside the battle screen',
+        /bs-sound/.test(scene) && /music\.toggle\(\)/.test(scene));
     check('which is styled where the dock cannot be reached',
-        /\.pvp-audio\b/.test(code('content/styles.css')));
+        /\.bs-sound\b/.test(code('content/styles.css')));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

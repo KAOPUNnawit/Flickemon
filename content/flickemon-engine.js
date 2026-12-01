@@ -616,6 +616,13 @@ class FlickemonEngine {
             const nickname = cleanName(p.nickname, NICKNAME_MAX);
             if (nickname) p.nickname = nickname; else delete p.nickname;
             if (!Number.isFinite(p.nicknameAt) || p.nicknameAt < 0) p.nicknameAt = 0;
+            // The trainer's chosen moves, as ids. Not checked against what the
+            // species can learn here: an older client must not delete moves a
+            // newer one added to the pool. movesetFor ignores what it cannot use.
+            const moves = Array.isArray(p.moves)
+                ? [...new Set(p.moves.filter(id => typeof id === 'string'))].slice(0, 4) : [];
+            if (moves.length) p.moves = moves; else delete p.moves;
+            if (!Number.isFinite(p.movesAt) || p.movesAt < 0) p.movesAt = 0;
             if (!Number.isFinite(p.level)) p.level = 1;
             if (!Number.isFinite(p.totalExp)) p.totalExp = this.config.expForLevel(p.level);
             // Saves from before shinies existed have no flag; absent means no.
@@ -1382,6 +1389,47 @@ class FlickemonEngine {
         return name;
     }
 
+    /**
+     * The moves a party member fights with, what else it could use, and what
+     * it will learn by levelling. `custom` says whether the trainer chose the
+     * four or they are the recommended ones.
+     */
+    getMoveset(instanceId) {
+        const B = window.FlickemonBattle;
+        const pokemon = this.gameState.party.find(p => p.instanceId === instanceId);
+        const species = pokemon && this.config.getSpeciesById(pokemon.speciesId);
+        if (!pokemon || !species) return null;
+        const { learnable, locked } = B.learnableMoves(species, pokemon.level);
+        const moves = B.movesetFor(species, pokemon.level, pokemon.moves);
+        const recommended = B.getMovesetFor(species, pokemon.level).map(m => m.id);
+        const ids = moves.map(m => m.id);
+        return {
+            moves, learnable, locked,
+            custom: JSON.stringify(ids) !== JSON.stringify(recommended),
+        };
+    }
+
+    /**
+     * Sets the moves a party member fights with, in the order given. Moves it
+     * cannot use are dropped; an empty list goes back to the recommended four.
+     * Battles already under way keep the moves they started with.
+     */
+    async setMoves(instanceId, ids, now = Date.now()) {
+        const B = window.FlickemonBattle;
+        const pokemon = this.gameState.party.find(p => p.instanceId === instanceId);
+        const species = pokemon && this.config.getSpeciesById(pokemon.speciesId);
+        if (!pokemon || !species) throw new Error('That Pokémon is not in your party.');
+        const { learnable } = B.learnableMoves(species, pokemon.level);
+        const valid = [...new Set(Array.isArray(ids) ? ids : [])]
+            .filter(id => learnable.some(m => m.id === id))
+            .slice(0, B.MOVESET_SIZE);
+        if (valid.length) pokemon.moves = valid; else delete pokemon.moves;
+        pokemon.movesAt = now;
+        this.emitState();
+        await this.saveGameState();
+        return this.getMoveset(instanceId);
+    }
+
     validSlot(slot) {
         const n = Number(slot);
         return Number.isInteger(n) && n >= 1 && n <= this.SLOT_COUNT ? n : null;
@@ -2045,6 +2093,13 @@ class FlickemonEngine {
                     const nickname = cleanName(remote.nickname, NICKNAME_MAX);
                     if (nickname) local.nickname = nickname; else delete local.nickname;
                     local.nicknameAt = remote.nicknameAt;
+                }
+                // So are the moves it fights with.
+                if ((remote.movesAt || 0) > (local.movesAt || 0)) {
+                    const moves = Array.isArray(remote.moves)
+                        ? [...new Set(remote.moves.filter(id => typeof id === 'string'))].slice(0, 4) : [];
+                    if (moves.length) local.moves = moves; else delete local.moves;
+                    local.movesAt = remote.movesAt;
                 }
 
                 if ((remote.megaActiveAt || 0) > (local.megaActiveAt || 0)) {

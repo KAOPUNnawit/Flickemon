@@ -138,53 +138,28 @@ console.log('\n=== formats field exactly what they promise ===');
 
 console.log('\n=== the arena stacks in the right order ===');
 {
-    // Comments are stripped first: a selector list is split on commas, and the
-    // prose above these rules is full of them.
+    // Layers are the order of the markup: backdrop, platforms, Pokémon,
+    // nameplates, then the effects drawn over all of them.
+    const scene = require('fs').readFileSync(ROOT + 'content/flickemon-battle-scene.js', 'utf8');
+    const at = (cls) => scene.indexOf(`class="${cls}`);
+    const order = ['bs-sky', 'bs-ground', 'bs-pad foe', 'bs-mon foe', 'bs-info foe', 'bs-fx', 'bs-flash'];
+    check('every layer is in the markup', order.every(c => at(c) > 0), order.filter(c => at(c) < 0).join(','));
+    check('backdrop, platforms, Pokémon, plates, effects — in that order',
+        order.every((c, i) => i === 0 || at(order[i - 1]) < at(c)));
+
     const css = require('fs').readFileSync(ROOT + 'content/styles.css', 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '');
-    const z = (sel) => {
-        for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
-            if (!m[1].split(',').map(x => x.trim()).includes(sel)) continue;
-            const zi = /z-index:\s*(-?\d+)/.exec(m[2]);
-            if (zi) return +zi[1];
-        }
-        return null;
-    };
-
-    const layers = {
-        sky: z('.pvp-sky'), ground: z('.pvp-ground'),
-        horizon: z('.pvp-scene::before'), vignette: z('.pvp-scene::after'),
-        plate: z('.pvp-plate'), sprite: z('.pvp-sprite'), plate_info: z('.pvp-plateinfo'),
-    };
-    for (const [name, v] of Object.entries(layers)) {
-        check(`${name} has an explicit layer`, v !== null, 'implicit order is not a decision');
-    }
-    check('the backdrop is behind everything',
-        layers.sky === layers.ground && layers.sky < layers.horizon);
-    check('the horizon haze sits over the backdrop', layers.horizon < layers.vignette);
-    check('the vignette is UNDER the combatants',
-        layers.vignette < layers.plate && layers.vignette < layers.sprite,
-        'over them it would quietly dim the two things the screen exists to show');
-    check('sprites and nameplates are above the platforms',
-        layers.sprite > layers.plate && layers.plate_info > layers.plate);
-
-    // The backdrop is decoration; it must never eat a click meant for a button.
-    check('the vignette does not swallow clicks',
-        /\.pvp-scene::after\s*\{[^}]*pointer-events:\s*none/.test(css));
-
-    const pvpSrc = require('fs').readFileSync(ROOT + 'content/flickemon-pvp.js', 'utf8');
-    check('sky and ground are real layers in the markup',
-        pvpSrc.includes('pvp-sky') && pvpSrc.includes('pvp-ground'));
-    check('the arena still costs no requests',
-        !/background[^;]*url\(/.test(css.slice(css.indexOf('.pvp-sky'), css.indexOf('.pvp-plate'))),
+    // The effects layer is decoration; it must never eat a click meant for a button.
+    check('the effects layers do not swallow clicks', /\.bs-fx, \.bs-flash \{[^}]*pointer-events:\s*none/.test(css));
+    const arena = css.slice(css.indexOf('.bs-stage {'), css.indexOf('.bs-mon {'));
+    check('the arena still costs no requests', arena.length > 0 && !/url\(/.test(arena),
         'a gradient scene should not have picked up an image');
 }
 
 console.log('\n=== a nameplate never covers a Pokémon ===');
 {
-    // The foe's plate and YOUR Pokémon share the left side of the arena. At
-    // four stacked rows the plate grew tall enough to sit on top of the
-    // Pokémon being played — which is what a player noticed first.
+    // The foe's plate and YOUR Pokémon share the left side of the arena. Worked
+    // out at the field's smallest height, where they come closest.
     const css = require('fs').readFileSync(ROOT + 'content/styles.css', 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '');
     const rule = (sel) => {
@@ -193,35 +168,20 @@ console.log('\n=== a nameplate never covers a Pokémon ===');
         }
         return '';
     };
-    const px = (sel, prop) => {
-        const m = new RegExp(prop + ':\\s*(\\d+)px').exec(rule(sel));
+    const pct = (sel, prop) => {
+        const m = new RegExp('(?:^|[;\\s])' + prop + ':\\s*(-?\\d+)%').exec(rule(sel));
         return m ? +m[1] : null;
     };
-
-    for (const [label, scene, info, sprite] of [
-        ['desktop', px('.pvp-scene', 'height'), '.pvp-plateinfo.foe-info', '.pvp-sprite.my-sprite'],
-    ]) {
-        const top = px(info, 'top'), cap = px(info, 'max-height');
-        const h = px(sprite, 'height'), bottom = px(sprite, 'bottom');
-        check(`${label}: the plate declares a height cap`, cap !== null,
-            'without one a long name wraps and undoes the layout');
-        const plateEnds = top + cap, spriteStarts = scene - bottom - h;
-        check(`${label}: the plate stops above your Pokémon`,
-            spriteStarts > plateEnds,
-            `plate ends ${plateEnds}, sprite starts ${spriteStarts}`);
-    }
-
-    check('the cap is enforced, not advisory',
-        /\.pvp-plateinfo\.foe-info[^}]*overflow:\s*hidden/.test(css),
-        'max-height alone lets content spill over the sprite');
+    const minHeight = +(/height:\s*clamp\((\d+)px/.exec(rule('.bs-stage')) || [])[1];
+    const plateTop = pct('.bs-info.foe', 'top') / 100 * minHeight;
+    // Name row, HP row and foot (~54px), plus a row of stat chips above it.
+    const plateEnds = plateTop + 54 + 14;
+    const monTop = (1 - (pct('.bs-mon.me', 'bottom') + pct('.bs-mon.me', 'height')) / 100) * minHeight;
+    check('the field has a smallest height to measure at', minHeight > 0, String(minHeight));
+    check('the plate stops above your Pokémon, even at its smallest', monTop > plateEnds,
+        `plate ends ${plateEnds.toFixed(0)}px, your Pokémon starts ${monTop.toFixed(0)}px`);
     check('a long name truncates rather than wrapping',
-        /\.pvp-mon-name[^}]*white-space:\s*nowrap/.test(css)
-        && /\.pvp-mon-name[^}]*text-overflow:\s*ellipsis/.test(css));
-
-    const pvpSrc = require('fs').readFileSync(ROOT + 'content/flickemon-pvp.js', 'utf8');
-    const plateRows = (pvpSrc.match(/class="pvp-plate-top"/g) || []).length;
-    check('both plates use the compact two-row layout', plateRows === 2, `${plateRows} found`);
-    check('the marks sit on the name row', /pvp-plate-top[\s\S]{0,400}pvp-plate-marks/.test(pvpSrc));
+        /\.bs-name \{[^}]*white-space:\s*nowrap/.test(css) && /\.bs-name \{[^}]*text-overflow:\s*ellipsis/.test(css));
 }
 
 console.log('\n=== levelling up makes a Pokémon stronger, not just tougher ===');
@@ -252,20 +212,23 @@ console.log('\n=== levelling up makes a Pokémon stronger, not just tougher ==='
 
 console.log('\n=== the battle screen renders every state a player can reach ===');
 {
-    const src = require('fs').readFileSync(ROOT + 'content/flickemon-pvp.js', 'utf8');
+    // Driven for real in test_battle_scene.js; this only says each piece exists.
+    const src = require('fs').readFileSync(ROOT + 'content/flickemon-battle-scene.js', 'utf8');
+    const pvp = require('fs').readFileSync(ROOT + 'content/flickemon-pvp.js', 'utf8');
     for (const [what, needle] of [
-        ['the arena', 'pvp-scene'],
-        ['both platforms', 'foe-plate'],
-        ['stat multipliers', 'pvp-stage'],
-        ['an HP tag', 'pvp-hp-tag'],
-        ['the switch button', 'pvp-switch-open'],
-        ['the forced-switch phase', "phase === 'switching'"],
-        ['Struggle when out of PP', 'pvp-move struggle'],
-        ['what each move does', 'pvp-move-hint'],
-        ['remaining team balls', 'renderBalls'],
+        ['the arena', 'bs-stage'],
+        ['both platforms', 'bs-pad foe'],
+        ['stat multipliers', 'bs-boost'],
+        ['an HP tag', 'bs-hp-tag'],
+        ['the switch menu', "menu === 'party'"],
+        ['the forced-switch menu', "menu === 'forced'"],
+        ['Struggle when out of PP', 'data-move="struggle"'],
+        ['what each move does', 'bs-move-hint'],
+        ['remaining team balls', 'drawBalls'],
     ]) {
         check(what + ' is rendered', src.includes(needle));
     }
+    check('PVP asks for a replacement in the switching phase', pvp.includes("phase === 'switching'"));
 }
 
 console.log('\n=== a stalled battle still ends ===');
@@ -296,10 +259,14 @@ console.log('\n=== a stalled battle still ends ===');
 
     const src = require('fs').readFileSync(ROOT + 'content/flickemon-pvp.js', 'utf8');
     check('the limit is applied when a turn resolves', /next\.turn > limit/.test(src));
-    check('a draw is not scored as a loss', /!iWon && !drawn && !this\.lossRecorded/.test(src),
+    const scene = require('fs').readFileSync(ROOT + 'content/flickemon-battle-scene.js', 'utf8');
+    check('a draw is its own outcome', /const outcome = drawn \? 'draw' : iWon \? 'win' : 'lose'/.test(src));
+    check('a draw is not scored as a loss', /outcome === 'lose'\) \{[\s\S]{0,200}?recordPvpLoss/.test(src)
+        && (src.match(/recordPvpLoss/g) || []).length === 1,
         'a stalemate neither player chose must not start a lockout');
-    check('a draw grants no boost', /iWon = over && !drawn/.test(src));
-    check('and the screen says DRAW', /drawn \? 'DRAW'/.test(src));
+    check('a draw grants no boost', /outcome === 'win'\) \{[\s\S]{0,200}?grantPvpReward/.test(src)
+        && (src.match(/grantPvpReward/g) || []).length === 1);
+    check('and the screen says DRAW', /: 'DRAW'/.test(scene));
 }
 
 console.log('\n=== every format finishes inside its own limit ===');
