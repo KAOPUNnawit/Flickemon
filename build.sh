@@ -28,6 +28,7 @@ cp content/flickemon-config.js \
    content/flickemon-playlist.js \
    content/flickemon-music.js \
    content/flickemon-battle.js \
+   content/flickemon-moves.js \
    content/flickemon-engine.js \
    content/flickemon-pvp.js \
    content/flickemon-trade.js \

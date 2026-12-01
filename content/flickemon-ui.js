@@ -670,6 +670,12 @@ class FlickemonUI {
         this.friends.open();
     }
 
+    moveEditor() {
+        if (!window.FlickemonMoveEditor) return null;
+        if (!this.moveEditorScreen) this.moveEditorScreen = new window.FlickemonMoveEditor(this.engine, this);
+        return this.moveEditorScreen;
+    }
+
     leaderboardScreen() {
         if (!window.FlickemonLeaderboard) return null;
         if (!this.leaderboard) this.leaderboard = new window.FlickemonLeaderboard(this.engine, this);
@@ -1448,6 +1454,8 @@ class FlickemonUI {
                                                 : ''}</span>
                                     </div>
                                     <div class="party-row-actions">
+                                        <button class="row-btn moves-btn" data-instance="${pk.instanceId}"
+                                                title="Choose the four moves ${esc(this.nameOf(pk))} battles with">Moves</button>
                                         <button class="row-btn rename-btn party-rename-btn"
                                                 data-instance="${pk.instanceId}"
                                                 title="Give ${esc(this.nameOf(pk))} a nickname" aria-label="Rename">${pencilSvg}</button>
@@ -1514,6 +1522,12 @@ class FlickemonUI {
                                 .find(pk => pk.instanceId === instanceId);
                             this.showMegaOverlay(res.scene, member);
                         }
+                    });
+                });
+                content.querySelectorAll('.moves-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.moveEditor()?.open(btn.dataset.instance, { onClose: () => renderTab('party') });
                     });
                 });
                 content.querySelectorAll('.party-rename-btn').forEach(btn => {

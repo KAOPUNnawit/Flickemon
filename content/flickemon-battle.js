@@ -206,6 +206,88 @@ MOVES.push(...TACTICAL_MOVES);
 const MOVES_BY_ID = MOVES.reduce((m, mv) => { m[mv.id] = mv; return m; }, {});
 const getMove = id => MOVES_BY_ID[id] || null;
 
+// Sleep takes whole turns away from the other player, which is too swingy
+// for the early game where a battle is only a few turns long anyway.
+const SLEEP_LEVEL = 25;
+
+/**
+ * The level a move becomes usable at.
+ *
+ * Higher-powered moves unlock with level, so a level 5 Pokémon cannot open
+ * with Hyper Beam: a move's power may be at most 2.2x the level, and anything
+ * up to 40 is open from the start.
+ */
+function moveUnlockLevel(move) {
+    const byPower = (move.power || 0) <= 40 ? 1 : Math.ceil((move.power || 0) / 2.2);
+    return Math.max(byPower, move.effect === 'sleep' ? SLEEP_LEVEL : 1);
+}
+
+/**
+ * Every move a species can be taught: its own types' moves first, then the
+ * Normal ones, each once. `locked` lists the ones it will reach by levelling,
+ * with the level, so a trainer can see what is coming.
+ */
+function learnableMoves(species, level = 50) {
+    if (!species) return { learnable: [], locked: [] };
+    const learnable = [], locked = [], seen = new Set();
+    for (const type of [...species.types, 'normal']) {
+        for (const m of MOVES) {
+            if (m.type !== type || seen.has(m.id)) continue;
+            seen.add(m.id);
+            const move = getMove(m.id);
+            const at = moveUnlockLevel(move);
+            if (at <= level) learnable.push(move);
+            else locked.push({ ...move, unlocksAt: at });
+        }
+    }
+    locked.sort((a, b) => a.unlocksAt - b.unlocksAt || a.id.localeCompare(b.id));
+    return { learnable, locked };
+}
+
+/**
+ * The moves a Pokémon fights with.
+ *
+ * The ones its trainer picked, kept in their order, where it can still use
+ * them: an evolution that changes a type can take a move away. With nothing
+ * usable picked, the recommended four from getMovesetFor.
+ */
+function movesetFor(species, level, chosenIds) {
+    const { learnable } = learnableMoves(species, level);
+    const picked = [...new Set(Array.isArray(chosenIds) ? chosenIds : [])]
+        .map(id => learnable.find(m => m.id === id))
+        .filter(Boolean)
+        .slice(0, MOVESET_SIZE);
+    if (!picked.length) return getMovesetFor(species, level);
+    return picked.map(m => ({ ...m, ppLeft: m.pp }));
+}
+
+const MOVESET_SIZE = 4;
+
+/**
+ * What a move does, in a few words, since half of them deal no damage and
+ * "GRASS · 15/15" says nothing about Sleep Powder.
+ */
+function describeMove(m) {
+    const bits = [];
+    if (m.power) bits.push(`${m.power} power`);
+    if (m.priority) bits.push('goes first');
+    if (m.stages) {
+        const who = m.stagesTarget === 'self' ? 'your' : 'foe';
+        bits.push(Object.entries(m.stages)
+            .map(([k, v]) => `${who} ${({ attack: 'ATK', defense: 'DEF', speed: 'SPD' })[k] || k} ${v > 0 ? '+' : ''}${v}`)
+            .join(' '));
+    }
+    if (m.heal) bits.push(`heal ${Math.round(m.heal * 100)}%`);
+    if (m.drain) bits.push('drains HP');
+    if (m.recoilUser) bits.push('recoil');
+    if (m.effect) {
+        const label = m.effect === 'flinch' ? 'flinch' : m.effect === 'confuse' ? 'confuse'
+            : STATUS_LABEL[m.effect] || m.effect;
+        bits.push(m.chance >= 1 ? label : `${label} ${Math.round((m.chance || 0) * 100)}%`);
+    }
+    return bits.join(' · ');
+}
+
 /**
  * The four moves a species knows.
  *
@@ -229,13 +311,7 @@ const TACTICAL_IDS = new Set(TACTICAL_MOVES.map(m => m.id));
 function getMovesetFor(species, level = 50) {
     if (!species) return [];
 
-    // Higher-powered moves unlock with level, so a level 5 Pokémon can't open
-    // with Hyper Beam.
     const powerAllowed = m => (m.power || 0) <= Math.max(40, level * 2.2);
-
-    // Sleep takes whole turns away from the other player, which is too swingy
-    // for the early game where a battle is only a few turns long anyway.
-    const SLEEP_LEVEL = 25;
     const tacticalAllowed = m => m.effect !== 'sleep' || level >= SLEEP_LEVEL;
 
     const byPowerThenId = (a, b) => (b.power - a.power) || a.id.localeCompare(b.id);
@@ -364,7 +440,10 @@ function toCombatant(pokemon, species, config) {
         confusedTurns: 0,
         sleepTurns: 0,
         toxicTurns: 0,
-        moves: getMovesetFor(species, pokemon.level),
+        // The trainer's own four where they picked them (see movesetFor).
+        // The opponent never rebuilds this: the whole combatant travels in the
+        // battle document, so a custom set needs nothing new on the wire.
+        moves: movesetFor(species, pokemon.level, pokemon.moves),
     };
 }
 
@@ -842,4 +921,5 @@ window.FlickemonBattle = {
     typeEffectiveness, computeDamage, resolveTurn, decideOrder,
     toCombatant, makeRng, effectiveSpeed, effectiveDefense, effectiveAttack,
     STATUS_LABEL, isImmuneToStatus, snapshot, moveTarget,
+    learnableMoves, movesetFor, moveUnlockLevel, MOVESET_SIZE, describeMove,
 };

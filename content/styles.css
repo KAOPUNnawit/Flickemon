@@ -5756,3 +5756,63 @@ body.pokemon-theme ::-webkit-scrollbar-thumb:hover {
     .flickemon-card.pokemon-theme-entering { animation: none; }
 }
 
+
+/* ────────────────────────── Move editor ──────────────────────────
+   The four a Pokémon battles with, and everything it can swap in. Each move
+   is tinted with its type through the existing .accent-<type> tokens. */
+.row-btn.moves-btn { width: auto; padding: 0 9px; font-size: 0.7rem; letter-spacing: 0.03em; }
+
+.moves { font-family: "Courier New", monospace; color: var(--flick-text); display: flex; flex-direction: column; gap: 0.6rem; }
+.moves .pvp-sub, .moves .friends-heading { margin: 0; }
+.moves-head { display: flex; align-items: center; gap: 12px; }
+.moves-sprite { width: 64px; height: 64px; image-rendering: pixelated; }
+.moves-name { margin: 0 0 4px; font-size: 1rem; font-weight: 800; }
+.moves-name span { color: var(--flick-text-muted); font-size: 0.8rem; }
+.moves-section-head { display: flex; align-items: baseline; justify-content: space-between; }
+.moves-mode { font-size: 0.7rem; font-weight: 800; color: var(--flick-text-muted); }
+
+.moves-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.moves-slot {
+    position: relative;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+    padding: 8px 10px;
+    border: 2px solid var(--accent, var(--flick-border));
+    border-left-width: 6px;
+    background: color-mix(in srgb, var(--accent, transparent) 10%, var(--flick-card-bg));
+    cursor: pointer;
+}
+.moves-slot.selected { outline: 3px solid var(--flick-primary); outline-offset: 1px; }
+.moves-slot.empty { border-style: dashed; border-color: var(--flick-border); color: var(--flick-text-muted); cursor: default; }
+.moves-slot .type-badge, .moves-row .type-badge { margin: 0; }
+.moves-slot-name { padding-right: 18px; font-size: 0.85rem; font-weight: 800; }
+.moves-slot-stats, .moves-row-stats { font-size: 0.66rem; color: var(--flick-text-muted); }
+.moves-slot-hint, .moves-row-hint { font-size: 0.68rem; }
+.moves-slot-remove {
+    position: absolute; top: 3px; right: 3px;
+    width: 22px; height: 22px;
+    border: none; background: transparent; color: var(--flick-text-muted);
+    font-size: 0.8rem; cursor: pointer;
+}
+.moves-slot-remove:hover { color: var(--flick-danger); }
+.moves-hint { min-height: 1em; margin: 0; font-size: 0.72rem; font-weight: 700; color: var(--flick-primary); }
+.moves .moves-reset { align-self: flex-start; }
+
+.moves-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.moves-row {
+    width: 100%; box-sizing: border-box;
+    display: grid; grid-template-columns: 76px 1fr auto; column-gap: 8px; row-gap: 1px;
+    align-items: center;
+    padding: 6px 8px;
+    border: 2px solid var(--flick-border);
+    border-left: 6px solid var(--accent, var(--flick-border));
+    background: var(--flick-card-bg); color: var(--flick-text);
+    font-family: inherit; text-align: left; cursor: pointer;
+}
+.moves-row .type-badge { grid-row: 1 / span 3; justify-self: start; }
+.moves-row-name { font-size: 0.8rem; font-weight: 800; }
+.moves-row-stats, .moves-row-hint { grid-column: 2; }
+.moves-row-action { grid-column: 3; grid-row: 1 / span 3; font-size: 0.68rem; font-weight: 800; color: var(--flick-primary); }
+.moves-row:hover:not(.locked) { border-color: var(--accent, var(--flick-primary)); }
+.moves-row.on { background: color-mix(in srgb, var(--accent, transparent) 14%, var(--flick-card-bg)); }
+.moves-row.on .moves-row-action { color: var(--flick-success); }
+.moves-row.locked { opacity: 0.55; cursor: default; }
