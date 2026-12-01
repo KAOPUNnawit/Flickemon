@@ -670,6 +670,56 @@ class FlickemonUI {
         this.friends.open();
     }
 
+    /**
+     * Picks the form an Eevee will become. Every form is shown with its types,
+     * the current one marked; picking one saves it and closes.
+     */
+    openEvolutionChoice(instanceId, onDone) {
+        const pk = this.engine.getParty().find(p => p.instanceId === instanceId);
+        if (!pk) return;
+        const choices = this.config.evolutionChoices(pk.speciesId);
+        if (!choices.length) return;
+        const current = this.config.evolutionFor(pk);
+        const name = this.nameOf(pk);
+        const modal = this.createModalOverlay('Evolution');
+        modal.overlay.classList.add('evo-choice-overlay');
+        modal.body.innerHTML = `
+            <div class="evo-choice">
+                <p class="evo-choice-lead">${esc(name)} evolves at <b>Lv.${current.level}</b>. Pick the form
+                    it becomes; you can change your mind until then.</p>
+                <div class="evo-choice-grid" role="radiogroup" aria-label="Evolution">
+                    ${choices.map(e => {
+                        const sp = this.config.getSpeciesById(e.toId);
+                        const on = e.toId === current.toId;
+                        return `<button class="evo-choice-btn${on ? ' on' : ''} accent-${sp.types[0]}" data-to="${e.toId}"
+                                        role="radio" aria-checked="${on}">
+                            <img src="${this.config.getSpriteUrl(sp.id, pk.shiny)}" alt=""/>
+                            <span class="evo-choice-name">${esc(sp.name)}</span>
+                            <span class="evo-choice-types">${sp.types.map(t => `<span class="type-badge" data-type="${t}">${t}</span>`).join('')}</span>
+                        </button>`;
+                    }).join('')}
+                </div>
+                <p class="evo-choice-note">${Number.isFinite(pk.evolveInto)
+                    ? 'Marked: your choice.'
+                    : 'Marked: picked at random until you choose.'}</p>
+                <p class="pvp-error evo-choice-error" role="alert"></p>
+            </div>`;
+        modal.body.querySelectorAll('.evo-choice-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                try {
+                    await this.engine.setEvolveInto(instanceId, Number(btn.dataset.to));
+                } catch (err) {
+                    const el = modal.body.querySelector('.evo-choice-error');
+                    el.textContent = (err && err.message) || 'Could not save that.';
+                    el.classList.add('visible');
+                    return;
+                }
+                this.closeModal(modal.overlay);
+                if (typeof onDone === 'function') onDone();
+            });
+        });
+    }
+
     moveEditor() {
         if (!window.FlickemonMoveEditor) return null;
         if (!this.moveEditorScreen) this.moveEditorScreen = new window.FlickemonMoveEditor(this.engine, this);
@@ -1195,6 +1245,7 @@ class FlickemonUI {
         const total = this.config.totalBaseStats(species);
         const final = line[line.length - 1].species;
         const branches = line[0].branches;
+        const choices = this.config.evolutionChoices(species.id);
 
         return `
             <div class="starter-detail-inner accent-${species.types[0]}">
@@ -1219,6 +1270,7 @@ class FlickemonUI {
                     ${this.renderStatBars(species)}
                 </div>
 
+                ${choices.length ? this.renderStarterForms(species, choices) : `
                 <div class="starter-evo">
                     <div class="starter-evo-head">Evolution line</div>
                     <div class="starter-evo-chain">
@@ -1239,9 +1291,29 @@ class FlickemonUI {
                             : `${species.name} does not evolve.`}
                         ${branches > 1 ? ` ${species.name} has ${branches} known evolutions; Flickémon takes this one.` : ''}
                     </p>
-                </div>
+                </div>`}
             </div>
         `;
+    }
+
+    /** Eevee's evolution: every form it can become, and that the trainer picks. */
+    renderStarterForms(species, choices) {
+        const level = choices[0].level;
+        return `
+            <div class="starter-evo">
+                <div class="starter-evo-head">Evolution</div>
+                <div class="starter-evo-forms">
+                    ${choices.map(e => {
+                        const sp = this.config.getSpeciesById(e.toId);
+                        return `<figure class="starter-evo-form">
+                            <img src="${this.config.getSpriteUrl(sp.id)}" alt="${sp.name}"/>
+                            <figcaption>${sp.name}</figcaption>
+                        </figure>`;
+                    }).join('')}
+                </div>
+                <p class="starter-evo-note">Becomes one of ${choices.length} forms at Lv.${level}. Choose
+                    which in Game Hub → Party (→ button); until you do, it is picked at random.</p>
+            </div>`;
     }
 
     /** Base stats as bars, scaled to a fixed maximum so trios compare across tabs. */
@@ -1454,6 +1526,11 @@ class FlickemonUI {
                                                 : ''}</span>
                                     </div>
                                     <div class="party-row-actions">
+                                        ${this.config.evolutionChoices(pk.speciesId).length ? (() => {
+                                            const next = this.config.getSpeciesById(this.config.evolutionFor(pk).toId);
+                                            return `<button class="row-btn evolve-btn" data-instance="${pk.instanceId}"
+                                                title="Choose what ${esc(this.nameOf(pk))} evolves into at Lv.${this.config.evolutionFor(pk).level}">→ ${esc(next.name)}</button>`;
+                                        })() : ''}
                                         <button class="row-btn moves-btn" data-instance="${pk.instanceId}"
                                                 title="Choose the four moves ${esc(this.nameOf(pk))} battles with">Moves</button>
                                         <button class="row-btn rename-btn party-rename-btn"
@@ -1522,6 +1599,12 @@ class FlickemonUI {
                                 .find(pk => pk.instanceId === instanceId);
                             this.showMegaOverlay(res.scene, member);
                         }
+                    });
+                });
+                content.querySelectorAll('.evolve-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.openEvolutionChoice(btn.dataset.instance, () => renderTab('party'));
                     });
                 });
                 content.querySelectorAll('.moves-btn').forEach(btn => {
@@ -2763,7 +2846,7 @@ class FlickemonUI {
                 ${section('Rare encounters', `
                     ${rows([
                         ['Shiny', `${oneIn(c.SHINY_CHANCE)} encounters — different colours, identical stats.`],
-                        ['Legendary', 'about 1 in 100, and only once your partner reaches Lv.40.'],
+                        ['Legendary', `about 1 in ${Math.round(1 / c.LEGENDARY_CHANCE)}, and only once your partner reaches Lv.${c.LEGENDARY_MIN_LEVEL}.`],
                     ])}
                     <p class="guide-note">Both are cosmetic. A shiny fights exactly like any other
                     of its species; the point is that it is rare and it is yours.</p>`)}

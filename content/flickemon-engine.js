@@ -355,7 +355,7 @@ class FlickemonEngine {
         active.level = targetLevel;
         active.totalExp = this.config.expForLevel(targetLevel);
 
-        const evolution = this.config.canEvolveAt(active.speciesId, active.level);
+        const evolution = this.config.evolutionDue(active);
         if (evolution) {
             const fromSpecies = this.config.getSpeciesById(active.speciesId);
             const toSpecies = this.config.getSpeciesById(evolution.toId);
@@ -623,6 +623,10 @@ class FlickemonEngine {
                 ? [...new Set(p.moves.filter(id => typeof id === 'string'))].slice(0, 4) : [];
             if (moves.length) p.moves = moves; else delete p.moves;
             if (!Number.isFinite(p.movesAt) || p.movesAt < 0) p.movesAt = 0;
+            // The form an Eevee was told to become. Checked against its
+            // choices only when it evolves (evolutionFor), for the same reason.
+            if (!Number.isFinite(p.evolveInto)) delete p.evolveInto;
+            if (!Number.isFinite(p.evolveIntoAt) || p.evolveIntoAt < 0) p.evolveIntoAt = 0;
             if (!Number.isFinite(p.level)) p.level = 1;
             if (!Number.isFinite(p.totalExp)) p.totalExp = this.config.expForLevel(p.level);
             // Saves from before shinies existed have no flag; absent means no.
@@ -1390,6 +1394,24 @@ class FlickemonEngine {
     }
 
     /**
+     * Chooses the form an Eevee will evolve into. Only for a Pokémon with a
+     * choice to make (evolutionChoices), and only one of its own forms.
+     * Returns the evolution it is now headed for.
+     */
+    async setEvolveInto(instanceId, toId, now = Date.now()) {
+        const pokemon = this.gameState.party.find(p => p.instanceId === instanceId);
+        if (!pokemon) throw new Error('That Pokémon is not in your party.');
+        if (!this.config.evolutionChoices(pokemon.speciesId).some(e => e.toId === toId)) {
+            throw new Error('It cannot evolve into that.');
+        }
+        pokemon.evolveInto = toId;
+        pokemon.evolveIntoAt = now;
+        this.emitState();
+        await this.saveGameState();
+        return this.config.evolutionFor(pokemon);
+    }
+
+    /**
      * The moves a party member fights with, what else it could use, and what
      * it will learn by levelling. `custom` says whether the trainer chose the
      * four or they are the recommended ones.
@@ -2093,6 +2115,12 @@ class FlickemonEngine {
                     const nickname = cleanName(remote.nickname, NICKNAME_MAX);
                     if (nickname) local.nickname = nickname; else delete local.nickname;
                     local.nicknameAt = remote.nicknameAt;
+                }
+                // And the form an Eevee will become.
+                if ((remote.evolveIntoAt || 0) > (local.evolveIntoAt || 0)) {
+                    if (Number.isFinite(remote.evolveInto)) local.evolveInto = remote.evolveInto;
+                    else delete local.evolveInto;
+                    local.evolveIntoAt = remote.evolveIntoAt;
                 }
                 // So are the moves it fights with.
                 if ((remote.movesAt || 0) > (local.movesAt || 0)) {
@@ -4591,12 +4619,12 @@ class FlickemonEngine {
         const active = this.getActivePokemon();
         const activeLevel = active ? active.level : 5;
 
-        // Legendary check (Lv40+, 1% base, multiplied by the radar and by any
-        // permanent boost). The 0.5 ceiling is what keeps x50 from turning the
-        // wild into nothing but legendaries.
-        const legendaryChance = Math.min(0.5,
-            0.01 * this.rewardLegendaryMultiplier() * this.shopLegendaryMultiplier());
-        if (activeLevel >= 40 && Math.random() <= legendaryChance) {
+        // Legendary check: only from LEGENDARY_MIN_LEVEL, at LEGENDARY_CHANCE,
+        // multiplied by the radar and by any permanent boost, and never past
+        // MAX_LEGENDARY_CHANCE however many of those are running.
+        const legendaryChance = Math.min(this.config.MAX_LEGENDARY_CHANCE,
+            this.config.LEGENDARY_CHANCE * this.rewardLegendaryMultiplier() * this.shopLegendaryMultiplier());
+        if (activeLevel >= this.config.LEGENDARY_MIN_LEVEL && Math.random() < legendaryChance) {
             const legendaries = this.config.POKEMON_REGISTRY.filter(s => s.isLegendary);
             if (legendaries.length > 0) {
                 return legendaries[Math.floor(Math.random() * legendaries.length)];
@@ -4675,7 +4703,7 @@ class FlickemonEngine {
         // Everyone else on the team trains alongside, at a reduced rate.
         this.shareExpWithTeam(exp, active.instanceId);
 
-        const evolution = this.config.canEvolveAt(active.speciesId, active.level);
+        const evolution = this.config.evolutionDue(active);
         if (evolution) {
             const fromSpecies = this.config.getSpeciesById(active.speciesId);
             const toSpecies = this.config.getSpeciesById(evolution.toId);
@@ -4743,7 +4771,7 @@ class FlickemonEngine {
                 this.creditDailyProgress({ levels: member.level - before });
             }
 
-            const evo = this.config.canEvolveAt(member.speciesId, member.level);
+            const evo = this.config.evolutionDue(member);
             if (evo) {
                 const from = this.config.getSpeciesById(member.speciesId);
                 const to = this.config.getSpeciesById(evo.toId);
